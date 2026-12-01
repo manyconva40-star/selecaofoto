@@ -26,12 +26,20 @@ export default async function DashboardPage() {
   }
 
   const photographerName = session.user.name || 'Fotógrafo';
+  const sessionAny = session as any;
+  const driveAuthError =
+    sessionAny.error === 'RefreshAccessTokenError'
+      ? 'Sua sessão do Google expirou. Reconecte sua conta para criar novas sessões ou sincronizar com o Google Drive.'
+      : sessionAny.hasDriveScope === false
+      ? 'Permissão do Google Drive não concedida. Clique em "Reconectar Google Drive" e marque a caixinha de acesso ao Google Drive na tela de login.'
+      : null;
 
   return (
     <DashboardList 
       initialSessions={sessions} 
       photographerName={photographerName} 
       dbError={dbError}
+      driveAuthError={driveAuthError}
     />
   );
 }

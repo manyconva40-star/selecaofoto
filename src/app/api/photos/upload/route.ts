@@ -1,18 +1,24 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { getDriveClient, uploadPhotoToDrive } from '@/lib/googleDrive';
+import {
+  getDriveClient,
+  uploadPhotoToDrive,
+  getDriveSessionError,
+  getDriveApiErrorPayload,
+} from '@/lib/googleDrive';
 import { supabaseAdmin } from '@/lib/supabase';
 
 // Aumentar o limite de tamanho do payload se necessário, embora Next.js cuide disso automaticamente.
 export async function POST(request: Request) {
   try {
-    // 1. Verificar autenticação do fotógrafo
+    // 1. Verificar autenticação do fotógrafo e permissão do Drive
     const session = (await getServerSession(authOptions)) as any;
-    if (!session || !session.user || !session.accessToken) {
+    const authError = getDriveSessionError(session);
+    if (authError) {
       return NextResponse.json(
-        { error: 'Não autorizado. Faça login com sua conta Google.' },
-        { status: 401 }
+        { error: authError.error, code: authError.code },
+        { status: authError.status }
       );
     }
 
@@ -116,9 +122,13 @@ export async function POST(request: Request) {
     return NextResponse.json(dbPhoto);
   } catch (error: any) {
     console.error('Erro no endpoint /api/photos/upload:', error);
+    const payload = getDriveApiErrorPayload(
+      error,
+      'Erro interno ao processar upload.'
+    );
     return NextResponse.json(
-      { error: error.message || 'Erro interno ao processar upload.' },
-      { status: 500 }
+      { error: payload.error, code: payload.code },
+      { status: payload.status }
     );
   }
 }

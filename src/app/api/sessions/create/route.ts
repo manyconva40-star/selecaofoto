@@ -1,17 +1,24 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { getDriveClient, getOrCreateParentFolder, createSessionFolder } from '@/lib/googleDrive';
+import {
+  getDriveClient,
+  getOrCreateParentFolder,
+  createSessionFolder,
+  getDriveSessionError,
+  getDriveApiErrorPayload,
+} from '@/lib/googleDrive';
 import { supabaseAdmin } from '@/lib/supabase';
 
 export async function POST(request: Request) {
   try {
-    // 1. Verificar autenticação do fotógrafo
+    // 1. Verificar autenticação do fotógrafo e permissão do Drive
     const session = (await getServerSession(authOptions)) as any;
-    if (!session || !session.user || !session.accessToken) {
+    const sessionError = getDriveSessionError(session);
+    if (sessionError) {
       return NextResponse.json(
-        { error: 'Não autorizado. Faça login com sua conta Google.' },
-        { status: 401 }
+        { error: sessionError.error, code: sessionError.code },
+        { status: sessionError.status }
       );
     }
 
@@ -74,9 +81,13 @@ export async function POST(request: Request) {
     return NextResponse.json(dbSession);
   } catch (error: any) {
     console.error('Erro geral no endpoint /api/sessions/create:', error);
+    const payload = getDriveApiErrorPayload(
+      error,
+      'Erro interno do servidor ao criar sessão.'
+    );
     return NextResponse.json(
-      { error: error.message || 'Erro interno do servidor ao criar sessão.' },
-      { status: 500 }
+      { error: payload.error, code: payload.code },
+      { status: payload.status }
     );
   }
 }

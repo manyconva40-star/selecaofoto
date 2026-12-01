@@ -147,3 +147,106 @@ export async function deleteFolderFromDrive(drive: any, folderId: string): Promi
     throw error;
   }
 }
+
+/**
+ * Verifica se o erro da API do Google Drive foi causado por falta de escopo (permissão não marcada no login)
+ */
+export function isDriveScopeError(error: any): boolean {
+  const msg = String(
+    error?.message ||
+      error?.response?.data?.error?.message ||
+      error?.errors?.[0]?.message ||
+      ''
+  ).toLowerCase();
+
+  const reason = String(
+    error?.errors?.[0]?.reason ||
+      error?.response?.data?.error?.errors?.[0]?.reason ||
+      ''
+  ).toLowerCase();
+
+  return (
+    msg.includes('insufficient authentication scopes') ||
+    msg.includes('insufficient permission') ||
+    reason === 'insufficientpermissions' ||
+    reason === 'insufficient_scope'
+  );
+}
+
+/**
+ * Verifica se o erro da API do Google Drive foi causado por token expirado/inválido
+ */
+export function isDriveAuthError(error: any): boolean {
+  const status = error?.code ?? error?.status ?? error?.response?.status;
+  const msg = String(
+    error?.message ||
+      error?.response?.data?.error?.message ||
+      ''
+  ).toLowerCase();
+
+  return (
+    status === 401 ||
+    msg.includes('invalid_grant') ||
+    msg.includes('invalid credentials') ||
+    msg.includes('invalid authentication credentials')
+  );
+}
+
+/**
+ * Valida se a sessão NextAuth possui token válido e escopo do Google Drive
+ */
+export function getDriveSessionError(
+  session: any
+): { error: string; code: string; status: number } | null {
+  if (!session || !session.user || !session.accessToken) {
+    return {
+      error: 'Não autorizado. Faça login com sua conta Google.',
+      code: 'AUTH_REQUIRED',
+      status: 401,
+    };
+  }
+  if (session.error === 'RefreshAccessTokenError') {
+    return {
+      error: 'Sua sessão do Google expirou. Reconecte sua conta Google para continuar.',
+      code: 'AUTH_EXPIRED',
+      status: 401,
+    };
+  }
+  if (session.hasDriveScope === false) {
+    return {
+      error:
+        'Permissão do Google Drive não concedida. Clique em "Reconectar Google Drive" e marque a caixinha de acesso ao Google Drive na tela do Google.',
+      code: 'INSUFFICIENT_DRIVE_SCOPE',
+      status: 403,
+    };
+  }
+  return null;
+}
+
+/**
+ * Mapeia erros da API do Google Drive para respostas HTTP claras e acionáveis
+ */
+export function getDriveApiErrorPayload(
+  error: any,
+  fallbackMessage: string
+): { error: string; code?: string; status: number } {
+  if (isDriveScopeError(error)) {
+    return {
+      error:
+        'Permissão do Google Drive não concedida. Reconecte sua conta Google e marque a caixinha de acesso ao Google Drive na tela de autorização.',
+      code: 'INSUFFICIENT_DRIVE_SCOPE',
+      status: 403,
+    };
+  }
+  if (isDriveAuthError(error)) {
+    return {
+      error: 'Sua sessão do Google expirou. Reconecte sua conta Google para continuar.',
+      code: 'AUTH_EXPIRED',
+      status: 401,
+    };
+  }
+  return {
+    error: error?.message || fallbackMessage,
+    status: 500,
+  };
+}

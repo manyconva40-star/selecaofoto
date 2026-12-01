@@ -1,7 +1,12 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { getDriveClient, getOrCreateParentFolder } from '@/lib/googleDrive';
+import {
+  getDriveClient,
+  getOrCreateParentFolder,
+  getDriveSessionError,
+  getDriveApiErrorPayload,
+} from '@/lib/googleDrive';
 import { saveSessionLocalAndRemote, savePhotoLocalAndRemote, readLocalDb } from '@/lib/db';
 import crypto from 'crypto';
 
@@ -9,12 +14,13 @@ export const revalidate = 0;
 
 export async function GET(request: Request) {
   try {
-    // 1. Verificar autenticação do fotógrafo
+    // 1. Verificar autenticação do fotógrafo e permissão do Drive
     const session = (await getServerSession(authOptions)) as any;
-    if (!session || !session.user || !session.accessToken) {
+    const authError = getDriveSessionError(session);
+    if (authError) {
       return NextResponse.json(
-        { error: 'Não autorizado. Faça login com sua conta Google.' },
-        { status: 401 }
+        { error: authError.error, code: authError.code },
+        { status: authError.status }
       );
     }
 
@@ -143,9 +149,13 @@ export async function GET(request: Request) {
     });
   } catch (error: any) {
     console.error('Erro no endpoint /api/sessions/sync:', error);
+    const payload = getDriveApiErrorPayload(
+      error,
+      'Erro interno ao sincronizar.'
+    );
     return NextResponse.json(
-      { error: error.message || 'Erro interno ao sincronizar.' },
-      { status: 500 }
+      { error: payload.error, code: payload.code },
+      { status: payload.status }
     );
   }
 }

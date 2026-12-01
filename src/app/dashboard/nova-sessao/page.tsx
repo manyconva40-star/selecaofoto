@@ -2,12 +2,12 @@
 
 import { useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { useSession } from 'next-auth/react';
+import { useSession, signIn } from 'next-auth/react';
 import Link from 'next/link';
 import { 
   Camera, ArrowLeft, Upload, FileImage, 
   Trash2, Plus, Loader2, CheckCircle2, 
-  AlertCircle, ShieldAlert 
+  AlertCircle, ShieldAlert, RefreshCw 
 } from 'lucide-react';
 import { resizeImageIfNeeded } from '@/utils/resizeImage';
 
@@ -35,6 +35,8 @@ export default function NovaSessaoPage() {
   const [currentUploadIndex, setCurrentUploadIndex] = useState<number | null>(null);
   const [globalProgress, setGlobalProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [needsDriveReconnect, setNeedsDriveReconnect] = useState(false);
+  const [isReconnecting, setIsReconnecting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [createdSessionId, setCreatedSessionId] = useState<string | null>(null);
 
@@ -90,6 +92,30 @@ export default function NovaSessaoPage() {
       setCoverPreview(null);
     }
   };
+
+  const isAuthErrorPayload = (data: any) =>
+    data?.code === 'INSUFFICIENT_DRIVE_SCOPE' ||
+    data?.code === 'AUTH_EXPIRED' ||
+    data?.code === 'AUTH_REQUIRED' ||
+    String(data?.error || '').toLowerCase().includes('insufficient authentication scopes');
+
+  const handleReconnectGoogle = async () => {
+    setIsReconnecting(true);
+    try {
+      await signIn(
+        'google',
+        { callbackUrl: '/dashboard/nova-sessao' },
+        { prompt: 'consent select_account' }
+      );
+    } catch (e) {
+      console.error('Erro ao reconectar Google:', e);
+      setIsReconnecting(false);
+    }
+  };
+
+  const sessionHasDriveIssue =
+    (session as any)?.hasDriveScope === false ||
+    (session as any)?.error === 'RefreshAccessTokenError';
 
   // Redireciona se não estiver logado
   if (authStatus === 'unauthenticated') {
@@ -154,6 +180,7 @@ export default function NovaSessaoPage() {
 
     setIsSubmitting(true);
     setError(null);
+    setNeedsDriveReconnect(false);
     setGlobalProgress(0);
 
     try {
@@ -166,6 +193,9 @@ export default function NovaSessaoPage() {
 
       if (!sessionResponse.ok) {
         const errData = await sessionResponse.json();
+        if (isAuthErrorPayload(errData)) {
+          setNeedsDriveReconnect(true);
+        }
         throw new Error(errData.error || 'Erro ao criar sessão.');
       }
 
@@ -189,6 +219,9 @@ export default function NovaSessaoPage() {
 
           if (!coverResponse.ok) {
             const coverErr = await coverResponse.json();
+            if (isAuthErrorPayload(coverErr)) {
+              setNeedsDriveReconnect(true);
+            }
             throw new Error(coverErr.error || 'Erro no upload da foto de capa.');
           }
         } catch (coverError: any) {
@@ -229,6 +262,12 @@ export default function NovaSessaoPage() {
 
           if (!uploadResponse.ok) {
             const uploadErr = await uploadResponse.json();
+            if (isAuthErrorPayload(uploadErr)) {
+              setNeedsDriveReconnect(true);
+              throw Object.assign(new Error(uploadErr.error || 'Permissão do Google Drive necessária.'), {
+                isFatalAuth: true,
+              });
+            }
             throw new Error(uploadErr.error || 'Erro no upload.');
           }
 
@@ -247,10 +286,17 @@ export default function NovaSessaoPage() {
             updated[i].errorMsg = fileError.message || 'Erro no envio';
             return updated;
           });
+          if (fileError?.isFatalAuth) {
+            throw fileError;
+          }
         }
 
         // Atualizar progresso global
         setGlobalProgress(Math.round((completedCount / totalFiles) * 100));
+      }
+
+      if (completedCount === 0) {
+        throw new Error('Nenhuma foto pôde ser enviada. Verifique a conexão e tente novamente.');
       }
 
       setIsSuccess(true);
@@ -493,10 +539,39 @@ export default function NovaSessaoPage() {
                 </div>
               </div>
 
-              {error && (
-                <div className="mt-6 flex items-start gap-2.5 p-4 rounded-lg bg-red-500/10 border border-red-500/25 text-red-400 text-sm leading-relaxed">
-                  <AlertCircle className="w-5 h-5 shrink-0" />
-                  <span>{error}</span>
+              {(sessionHasDriveIssue || error) && (
+                <div className="mt-6 space-y-3 p-4 rounded-lg bg-red-500/10 border border-red-500/25 text-red-400 text-sm leading-relaxed">
+                  <div className="flex items-start gap-2.5">
+                    <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+                    <div>
+                      <p>
+                        {error ||
+                          ((session as any)?.error === 'RefreshAccessTokenError'
+                            ? 'Sua sessão do Google expirou. Reconecte sua conta para continuar.'
+                            : 'Sua conta está sem permissão de acesso ao Google Drive. Reconecte e marque a caixinha de autorização do Google Drive.')}
+                      </p>
+                      {(needsDriveReconnect || sessionHasDriveIssue) && (
+                        <p className="text-xs text-amber-300/90 mt-2">
+                          Importante: na tela do Google, marque a caixinha que permite criar/enviar arquivos no Google Drive.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {(needsDriveReconnect || sessionHasDriveIssue) && (
+                    <button
+                      type="button"
+                      onClick={handleReconnectGoogle}
+                      disabled={isReconnecting}
+                      className="w-full flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold py-2.5 px-4 rounded-lg text-xs transition-all cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${isReconnecting ? 'animate-spin' : ''}`} />
+                      <span>
+                        {isReconnecting
+                          ? 'Redirecionando para o Google...'
+                          : 'Reconectar Conta Google (Autorizar Drive)'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               )}
 

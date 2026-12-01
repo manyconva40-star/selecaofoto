@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { signOut } from 'next-auth/react';
+import { signIn, signOut } from 'next-auth/react';
 import Link from 'next/link';
 import { 
   Camera, Plus, Link as LinkIcon, Trash2, Eye, 
@@ -14,22 +14,46 @@ interface DashboardListProps {
   initialSessions: any[];
   photographerName: string;
   dbError?: string | null;
+  driveAuthError?: string | null;
 }
 
-export default function DashboardList({ initialSessions, photographerName, dbError }: DashboardListProps) {
+export default function DashboardList({
+  initialSessions,
+  photographerName,
+  dbError,
+  driveAuthError: initialDriveAuthError,
+}: DashboardListProps) {
   const [sessions, setSessions] = useState(initialSessions);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [copySuccess, setCopySuccess] = useState<string | null>(null);
   const [linkModalSession, setLinkModalSession] = useState<any | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
+  const [driveAuthError, setDriveAuthError] = useState<string | null>(
+    initialDriveAuthError || null
+  );
+  const [isReconnecting, setIsReconnecting] = useState(false);
 
   useEffect(() => {
     // Sincronização automática se o painel carregar sem sessões
-    if (initialSessions.length === 0) {
+    if (initialSessions.length === 0 && !initialDriveAuthError) {
       handleSyncDrive();
     }
   }, []);
+
+  const handleReconnectDrive = async () => {
+    setIsReconnecting(true);
+    try {
+      await signIn(
+        'google',
+        { callbackUrl: '/dashboard' },
+        { prompt: 'consent select_account' }
+      );
+    } catch (e) {
+      console.error('Erro ao reconectar Google:', e);
+      setIsReconnecting(false);
+    }
+  };
 
   const handleSyncDrive = async () => {
     setIsSyncing(true);
@@ -39,6 +63,13 @@ export default function DashboardList({ initialSessions, photographerName, dbErr
       const data = await response.json();
 
       if (!response.ok) {
+        if (
+          data?.code === 'INSUFFICIENT_DRIVE_SCOPE' ||
+          data?.code === 'AUTH_EXPIRED' ||
+          data?.code === 'AUTH_REQUIRED'
+        ) {
+          setDriveAuthError(data.error);
+        }
         throw new Error(data.error || 'Erro ao sincronizar com Google Drive');
       }
 
@@ -174,6 +205,29 @@ export default function DashboardList({ initialSessions, photographerName, dbErr
             </Link>
           </div>
         </div>
+
+        {/* Alerta de Permissão do Google Drive */}
+        {driveAuthError && (
+          <div className="mb-8 p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+              <div className="text-sm">
+                <strong className="font-semibold block mb-1">Autorização do Google Drive necessária</strong>
+                <p className="font-light leading-relaxed text-red-200/90">
+                  {driveAuthError}
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={handleReconnectDrive}
+              disabled={isReconnecting}
+              className="shrink-0 flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold px-4 py-2.5 rounded-lg text-xs transition-all cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-4 h-4 ${isReconnecting ? 'animate-spin' : ''}`} />
+              <span>{isReconnecting ? 'Redirecionando...' : 'Reconectar Google Drive'}</span>
+            </button>
+          </div>
+        )}
 
         {/* Alerta de Erro de Banco de Dados */}
         {dbError && (

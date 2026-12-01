@@ -120,7 +120,7 @@ export default function LoginPage() {
 
             <div className="p-4 rounded-lg bg-zinc-900/50 border border-dark-border/60 text-xs text-text-muted leading-relaxed font-sans">
               <span className="font-semibold text-gold-premium block mb-1">Aviso sobre permissões:</span>
-              Para que a plataforma funcione, solicitamos acesso para criar pastas e subir arquivos no seu Google Drive. Nós apenas acessamos os arquivos que são criados por este próprio aplicativo (**FotoSeleção**).
+              Para que a plataforma funcione, na tela do Google <strong>marque a caixinha de permissão do Google Drive</strong> para permitir criar pastas e subir fotos. Nós apenas acessamos os arquivos que são criados por este próprio aplicativo (<strong>FotoSeleção</strong>).
             </div>
           </div>
         </div>
