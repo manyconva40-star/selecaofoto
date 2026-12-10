@@ -1,4 +1,4 @@
-import { getSessionDetailsById } from '@/lib/db';
+import { getSessionById } from '@/lib/db';
 import ClientGallery from '@/components/ClientGallery';
 import { Camera, AlertCircle } from 'lucide-react';
 
@@ -9,11 +9,31 @@ interface PageProps {
   searchParams: Promise<{ token?: string; modo?: string }>;
 }
 
+/**
+ * Converte URLs diretas do Google Drive para o proxy local, mantendo o parâmetro `pos` da capa.
+ */
+function normalizeCoverUrl(coverUrl?: string | null): string | undefined {
+  if (!coverUrl) return undefined;
+  try {
+    const parsed = new URL(coverUrl);
+    if (parsed.hostname.includes('drive.google.com')) {
+      const fileId = parsed.searchParams.get('id');
+      if (fileId) {
+        const pos = parsed.searchParams.get('pos');
+        return `/api/photos/proxy/${encodeURIComponent(fileId)}?sz=w1200${pos ? `&pos=${encodeURIComponent(pos)}` : ''}`;
+      }
+    }
+  } catch {
+    // Mantém URL relativa ou inválida sem alterar
+  }
+  return coverUrl;
+}
+
 export default async function ClientGalleryPage({ params, searchParams }: PageProps) {
   const { id } = await params;
   const { token, modo } = await searchParams;
 
-  const { session: dbSession } = await getSessionDetailsById(id);
+  const dbSession = await getSessionById(id);
 
   if (!dbSession) {
     return (
@@ -37,10 +57,7 @@ export default async function ClientGalleryPage({ params, searchParams }: PagePr
 
   // Verificar se o token de revisão é válido (permite reabrir sessão fechada)
   const isReopened =
-    token !== undefined &&
-    token !== '' &&
-    dbSession.share_token !== null &&
-    token === dbSession.share_token;
+    Boolean(token && dbSession.review_token && token === dbSession.review_token);
 
   // Sanitizar o objeto da sessão para a galeria pública, informando apenas se possui senha
   const sanitizedSession = {
@@ -52,7 +69,7 @@ export default async function ClientGalleryPage({ params, searchParams }: PagePr
     status: (isReopened ? 'active' : dbSession.status) || 'active',
     photographer_id: dbSession.photographer_id,
     reviewToken: isReopened ? token : undefined,
-    cover_image_url: dbSession.cover_image_url || undefined,
+    cover_image_url: normalizeCoverUrl(dbSession.cover_image_url),
     photographer_name: dbSession.photographer_name || undefined,
     isAdditionalMode: isReopened && modo === 'adicional',
   };

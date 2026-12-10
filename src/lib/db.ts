@@ -13,6 +13,7 @@ export interface DbSession {
   password?: string | null;
   drive_folder_id?: string;
   share_token?: string | null;
+  review_token?: string | null;
   max_selections?: number;
   status?: string;
   cover_image_url?: string | null;
@@ -214,6 +215,27 @@ export async function savePhotoLocalAndRemote(photoData: DbPhoto): Promise<DbPho
   }
 
   return photoData;
+}
+
+export async function getSessionById(id: string): Promise<DbSession | null> {
+  try {
+    const { data: remoteSession, error } = await supabaseAdmin
+      .from('sessions')
+      .select('id, photographer_id, photographer_name, client_name, session_date, password, review_token, max_selections, status, cover_image_url')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (error) {
+      console.warn('Erro ao buscar sessão no Supabase:', error.message);
+    } else if (remoteSession) {
+      return remoteSession;
+    }
+  } catch (e) {
+    console.warn('Supabase não disponível para sessão, buscando local:', e);
+  }
+
+  const local = readLocalDb();
+  return local.sessions.find((s) => s.id === id) || null;
 }
 
 export async function getSessionDetailsById(id: string): Promise<{ session: DbSession | null; photos: DbPhoto[]; selections: DbSelection[] }> {

@@ -24,6 +24,16 @@ interface ClientGalleryProps {
   };
 }
 
+async function parseJsonSafe(response: Response): Promise<any> {
+  const rawText = await response.text();
+  if (!rawText) return null;
+  try {
+    return JSON.parse(rawText);
+  } catch {
+    return null;
+  }
+}
+
 export default function ClientGallery({ session }: ClientGalleryProps) {
   const isAdditionalMode = session.isAdditionalMode === true;
   const [password, setPassword] = useState('');
@@ -41,6 +51,9 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
   const [isSuccess, setIsSuccess] = useState(session.status === 'closed');
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [showCopyrightWarning, setShowCopyrightWarning] = useState(false);
+  const [isGalleryBlurred, setIsGalleryBlurred] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(40);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const [isSheetExpanded, setIsSheetExpanded] = useState(false);
   // Track whether lightbox was opened from thumbnail strip (to restore expanded state on close)
   const [lbOpenedFromSheet, setLbOpenedFromSheet] = useState(false);
@@ -126,21 +139,23 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
     // 1. Bloquear perda de foco (captura printscreen de celular/PC)
     const handleBlur = () => {
       if (isAuthenticated && !isSuccess) {
-        document.body.classList.add('page-blurred');
+        setIsGalleryBlurred(true);
         setShowCopyrightWarning(true);
       }
     };
 
     const handleFocus = () => {
-      document.body.classList.remove('page-blurred');
+      setIsGalleryBlurred(false);
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         if (isAuthenticated && !isSuccess) {
-          document.body.classList.add('page-blurred');
+          setIsGalleryBlurred(true);
           setShowCopyrightWarning(true);
         }
+      } else if (document.visibilityState === 'visible') {
+        setIsGalleryBlurred(false);
       }
     };
 
@@ -154,7 +169,7 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
       // Tecla PrintScreen / PrtScn
       if (e.key === 'PrintScreen' || e.key === 'PrtScn' || e.keyCode === 44) {
         e.preventDefault();
-        document.body.classList.add('page-blurred');
+        setIsGalleryBlurred(true);
         setShowCopyrightWarning(true);
         try {
           navigator.clipboard.writeText('Galeria Protegida © - Cópia Proibida');
@@ -236,28 +251,32 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
       document.removeEventListener('cut', handleCopy);
       document.removeEventListener('dragstart', handleDragStart);
       
-      // Limpar classe de blur do body ao desmontar
-      document.body.classList.remove('page-blurred');
+      setIsGalleryBlurred(false);
     };
   }, [isAuthenticated, isSuccess]);
 
 
-  // Carregar fotos do servidor
+  // Carregar fotos do servidor com timeout e parse seguro
   const fetchPhotos = useCallback(async () => {
     setLoading(true);
     setError(null);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
+
     try {
       const url = `/api/sessions/${session.id}/photos${password ? `?password=${encodeURIComponent(password)}` : ''}`;
-      const response = await fetch(url);
-      
+      const response = await fetch(url, { signal: controller.signal });
+      const data = await parseJsonSafe(response);
+
       if (!response.ok) {
-        const errData = await response.json();
-        throw new Error(errData.error || 'Erro ao carregar fotos.');
+        throw new Error(data?.error || `Erro ao carregar fotos (código ${response.status}).`);
+      }
+      if (!data) {
+        throw new Error('Resposta inválida do servidor ao carregar as fotos.');
       }
 
-      const data = await response.json();
       let serverSelectedIds: string[] = [];
-      if (data && typeof data === 'object' && !Array.isArray(data)) {
+      if (typeof data === 'object' && !Array.isArray(data)) {
         setPhotos(data.photos || []);
         if (data.selectedPhotoIds) {
           serverSelectedIds = data.selectedPhotoIds;
@@ -265,6 +284,7 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
       } else {
         setPhotos(Array.isArray(data) ? data : []);
       }
+      setVisibleCount(40);
 
       if (isAdditionalMode) {
         // Em modo adicional: fotos antigas ficam em P&B (previouslySelectedIds)
@@ -301,8 +321,13 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
       setIsInitialLoadComplete(true);
     } catch (err: any) {
       console.error(err);
-      setError(err.message || 'Erro ao carregar fotos da galeria.');
+      if (err?.name === 'AbortError') {
+        setError('A conexão demorou muito para responder. Verifique sua internet e tente novamente.');
+      } else {
+        setError(err.message || 'Erro ao carregar fotos da galeria.');
+      }
     } finally {
+      clearTimeout(timeoutId);
       setLoading(false);
     }
   }, [session.id, password, isAdditionalMode, session.status]);
@@ -313,6 +338,25 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
       fetchPhotos();
     }
   }, [isAuthenticated, fetchPhotos]);
+
+  // Carregamento progressivo do grid para evitar sobrecarga de memória em celulares
+  useEffect(() => {
+    const sentinel = loadMoreRef.current;
+    if (!sentinel || visibleCount >= photos.length) return;
+    if (typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount((prev) => Math.min(prev + 40, photos.length));
+        }
+      },
+      { rootMargin: '600px' }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [visibleCount, photos.length]);
 
   // Salvar rascunho de seleção no localStorage a cada alteração
   useEffect(() => {
@@ -339,10 +383,10 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
         body: JSON.stringify({ password }),
       });
 
-      const data = await response.json();
+      const data = await parseJsonSafe(response);
 
       if (!response.ok) {
-        throw new Error(data.error || 'Erro ao verificar senha.');
+        throw new Error(data?.error || 'Erro ao verificar senha.');
       }
 
       setIsAuthenticated(true);
@@ -388,8 +432,8 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
       });
 
       if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.error || 'Erro ao finalizar seleção.');
+        const data = await parseJsonSafe(response);
+        throw new Error(data?.error || 'Erro ao finalizar seleção.');
       }
 
       // Confetti celebration!
@@ -526,8 +570,9 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
 
 
   return (
+    <>
     <div
-      className="min-h-screen bg-dark-bg text-foreground flex flex-col font-sans"
+      className={`min-h-screen bg-dark-bg text-foreground flex flex-col font-sans ${isGalleryBlurred ? 'gallery-blurred' : ''}`}
       style={{ userSelect: 'none', WebkitUserSelect: 'none' }}
     >
       {/* Banner de Imersão/Capa (se houver) */}
@@ -613,7 +658,7 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
 
             {/* Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-              {photos.map((photo, index) => {
+              {photos.slice(0, visibleCount).map((photo, index) => {
                 const isSelected = selectedIds.has(photo.id);
                 const isPrevious = isAdditionalMode && previouslySelectedIds.has(photo.id);
 
@@ -634,9 +679,10 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
                       onClick={() => !isPrevious && setActivePhotoIndex(index)}
                     >
                       <img
-                        src={photo.thumbnail_url}
+                        src={photo.grid_url || photo.thumbnail_url}
                         alt={photo.filename}
                         loading="lazy"
+                        decoding="async"
                         draggable={false}
                         onContextMenu={(e) => e.preventDefault()}
                         className={`w-full h-full object-cover transition-all duration-500 pointer-events-none ${
@@ -691,6 +737,18 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
                 );
               })}
             </div>
+
+            {visibleCount < photos.length && (
+              <div ref={loadMoreRef} className="mt-8 flex flex-col items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((prev) => Math.min(prev + 40, photos.length))}
+                  className="px-6 py-2.5 rounded-lg border border-dark-border bg-dark-card hover:bg-zinc-800 text-xs font-medium text-zinc-300 transition-colors cursor-pointer"
+                >
+                  Carregar mais fotos ({visibleCount} de {photos.length})
+                </button>
+              </div>
+            )}
           </div>
         )}
       </main>
@@ -759,8 +817,9 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
                             }}
                           >
                             <img
-                              src={photo.thumbnail_url}
+                              src={photo.mini_url || photo.grid_url || photo.thumbnail_url}
                               alt={photo.filename}
+                              decoding="async"
                               draggable={false}
                               onContextMenu={(e) => e.preventDefault()}
                               className={`w-full h-full object-cover pointer-events-none ${
@@ -814,8 +873,9 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
                           }}
                         >
                           <img
-                            src={photo.thumbnail_url}
+                            src={photo.mini_url || photo.grid_url || photo.thumbnail_url}
                             alt={photo.filename}
+                            decoding="async"
                             draggable={false}
                             onContextMenu={(e) => e.preventDefault()}
                             className={`w-full h-full object-cover pointer-events-none ${
@@ -1020,7 +1080,8 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
         </div>
       )}
 
-      {/* Modal/Overlay de Proteção de Direitos Autorais */}
+      {/* Modal/Overlay de Proteção de Direitos Autorais (fora da área com blur) */}
+    </div>
       {showCopyrightWarning && (
         <div className="fixed inset-0 bg-black/95 backdrop-blur-md z-[100] flex items-center justify-center p-4 animate-fade-in select-none">
           <div className="bg-dark-card border border-gold-premium/30 p-8 sm:p-10 rounded-2xl max-w-md w-full space-y-6 shadow-2xl text-center relative overflow-hidden">
@@ -1048,7 +1109,7 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
             <button
               onClick={() => {
                 setShowCopyrightWarning(false);
-                document.body.classList.remove('page-blurred');
+                setIsGalleryBlurred(false);
               }}
               className="w-full bg-gold-premium hover:bg-gold-premium-hover text-zinc-950 font-bold py-3.5 rounded-lg text-sm transition-all duration-300 shadow-md shadow-gold-premium/10 hover:shadow-gold-premium/20 active:scale-98 cursor-pointer"
             >
@@ -1057,6 +1118,6 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

@@ -2,6 +2,24 @@ import { NextResponse } from 'next/server';
 
 export const dynamic = 'force-dynamic';
 
+const ALLOWED_SIZES = new Set(['w400', 'w600', 'w1200']);
+
+async function fetchWithTimeout(url: string, timeoutMs = 15000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+      },
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ fileId: string }> }
@@ -13,30 +31,21 @@ export async function GET(
       return new NextResponse('File ID obrigatório.', { status: 400 });
     }
 
-    // Como as imagens foram marcadas como públicas (role: reader, type: anyone) durante o upload,
-    // usamos o endpoint de miniaturas (thumbnail) do Google Drive. Ele retorna a imagem
-    // em tamanho médio e otimizado (sz=w1200) de forma pública e confiável, sem exigir
-    // autenticação OAuth 2.0 ou chaves de API (que não são suportadas com alt=media)
-    // e sem cair no aviso de vírus-scan do uc?export=download.
-    const url = `https://drive.google.com/thumbnail?id=${fileId}&sz=w1200`;
+    const { searchParams } = new URL(request.url);
+    const requestedSize = searchParams.get('sz') || 'w1200';
+    const size = ALLOWED_SIZES.has(requestedSize) ? requestedSize : 'w1200';
 
-    let response = await fetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-      },
-      redirect: 'follow',
-    });
+    // Como as imagens foram marcadas como públicas (role: reader, type: anyone) durante o upload,
+    // usamos o endpoint de miniaturas (thumbnail) do Google Drive.
+    const url = `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=${size}`;
+
+    let response = await fetchWithTimeout(url);
 
     // Fallback: se o endpoint de miniatura falhar por qualquer motivo, tenta a URL uc
     if (!response.ok) {
       console.warn(`Falha ao buscar miniatura do Drive (Status: ${response.status}). Tentando export/download fallback...`);
-      const fallbackUrl = `https://drive.google.com/uc?export=download&id=${fileId}`;
-      response = await fetch(fallbackUrl, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-        },
-        redirect: 'follow',
-      });
+      const fallbackUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`;
+      response = await fetchWithTimeout(fallbackUrl);
     }
 
     if (!response.ok) {
@@ -51,7 +60,7 @@ export async function GET(
       status: 200,
       headers: {
         'Content-Type': contentType,
-        'Cache-Control': 'public, max-age=86400, stale-while-revalidate=3600',
+        'Cache-Control': 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800',
       },
     });
   } catch (error) {

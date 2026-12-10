@@ -49,10 +49,12 @@ export async function GET(
       );
     }
 
-    // Construir URL proxy local para cada foto
+    // Construir URL proxy local para cada foto (mini/grid leves e w1200 para tela cheia)
     const photosWithProxyUrl = photos.map((photo: any) => ({
       ...photo,
-      thumbnail_url: `/api/photos/proxy/${photo.drive_file_id}`,
+      thumbnail_url: `/api/photos/proxy/${photo.drive_file_id}?sz=w1200`,
+      grid_url: `/api/photos/proxy/${photo.drive_file_id}?sz=w600`,
+      mini_url: `/api/photos/proxy/${photo.drive_file_id}?sz=w400`,
     }));
 
     // 4. Buscar seleções existentes para carregar progresso

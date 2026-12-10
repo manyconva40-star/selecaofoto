@@ -62,13 +62,13 @@ body {
   }
 }
 
-/* Screen capture prevention: blur screen when window loses focus */
-body.page-blurred {
+/* Screen capture prevention: blur gallery content without locking the warning modal */
+.gallery-blurred {
   filter: blur(60px) !important;
   pointer-events: none !important;
   user-select: none !important;
 }
-body.page-blurred * {
+.gallery-blurred * {
   pointer-events: none !important;
 }
 
