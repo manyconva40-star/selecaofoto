@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { 
   Camera, ArrowLeft, Download, ExternalLink, 
   Trash2, User, Calendar, CheckSquare, 
-  Image as ImageIcon, Check, Link as LinkIcon, Plus
+  Image as ImageIcon, Check, Link as LinkIcon, Plus, Loader2
 } from 'lucide-react';
 
 interface SessionDetailsProps {
@@ -21,6 +21,11 @@ export default function SessionDetails({ sessionData, photosData }: SessionDetai
   const [isDeleting, setIsDeleting] = useState(false);
   const [additionalMode, setAdditionalMode] = useState(false);
   const [showLinkModal, setShowLinkModal] = useState(false);
+  const [isDelivered, setIsDelivered] = useState(Boolean(sessionData.edited_delivered));
+  const [deliveredAt, setDeliveredAt] = useState<string | null>(
+    sessionData.edited_delivered_at ?? null
+  );
+  const [isTogglingDelivery, setIsTogglingDelivery] = useState(false);
 
   const selectedPhotos = photos.filter((p) => p.is_selected);
   const totalPhotos = photos.length;
@@ -88,6 +93,46 @@ export default function SessionDetails({ sessionData, photosData }: SessionDetai
     }
   };
 
+  const handleToggleDelivered = async () => {
+    if (isTogglingDelivery) return;
+
+    const prevDelivered = isDelivered;
+    const prevDeliveredAt = deliveredAt;
+    const nextValue = !prevDelivered;
+
+    setIsTogglingDelivery(true);
+    setIsDelivered(nextValue);
+    setDeliveredAt(nextValue ? new Date().toISOString() : null);
+
+    try {
+      const response = await fetch(`/api/sessions/${sessionData.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ edited_delivered: nextValue }),
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        setIsDelivered(prevDelivered);
+        setDeliveredAt(prevDeliveredAt);
+        alert(data.error || 'Erro ao atualizar status de entrega.');
+        return;
+      }
+
+      if (data?.session) {
+        setIsDelivered(Boolean(data.session.edited_delivered));
+        setDeliveredAt(data.session.edited_delivered_at ?? null);
+      }
+    } catch (error) {
+      console.error('Erro ao atualizar entrega:', error);
+      setIsDelivered(prevDelivered);
+      setDeliveredAt(prevDeliveredAt);
+      alert('Erro de conexão ao atualizar status de entrega.');
+    } finally {
+      setIsTogglingDelivery(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-dark-bg text-foreground flex flex-col font-sans">
       {/* Header */}
@@ -116,7 +161,7 @@ export default function SessionDetails({ sessionData, photosData }: SessionDetai
             
             {/* Detalhes da Sessão */}
             <div className="space-y-4">
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider ${
                   isCompleted 
                     ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' 
@@ -124,6 +169,38 @@ export default function SessionDetails({ sessionData, photosData }: SessionDetai
                 }`}>
                   {isCompleted ? 'Seleção concluída' : 'Aguardando seleção'}
                 </span>
+
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={isDelivered}
+                  onClick={handleToggleDelivered}
+                  disabled={isTogglingDelivery}
+                  className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium border transition-all cursor-pointer disabled:opacity-70 ${
+                    isDelivered
+                      ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-400 hover:bg-emerald-500/20'
+                      : 'bg-zinc-900/70 border-dark-border text-text-muted hover:text-white hover:border-gold-premium/40'
+                  }`}
+                >
+                  <span
+                    className={`w-4 h-4 rounded flex items-center justify-center border ${
+                      isDelivered
+                        ? 'bg-emerald-500 border-emerald-400 text-zinc-950'
+                        : 'bg-zinc-950 border-zinc-600'
+                    }`}
+                  >
+                    {isTogglingDelivery ? (
+                      <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                    ) : isDelivered ? (
+                      <Check className="w-2.5 h-2.5 stroke-[3]" />
+                    ) : null}
+                  </span>
+                  <span>
+                    {isDelivered
+                      ? `Editadas entregues${deliveredAt ? ` (${new Date(deliveredAt).toLocaleDateString('pt-BR')})` : ''}`
+                      : 'Marcar editadas como entregues'}
+                  </span>
+                </button>
                 
                 {sessionData.password && (
                   <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs bg-zinc-800 text-zinc-400 border border-dark-border font-light">

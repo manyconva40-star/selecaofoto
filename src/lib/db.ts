@@ -16,6 +16,8 @@ export interface DbSession {
   review_token?: string | null;
   max_selections?: number;
   status?: string;
+  edited_delivered?: boolean;
+  edited_delivered_at?: string | null;
   cover_image_url?: string | null;
   created_at?: string;
   updated_at?: string;

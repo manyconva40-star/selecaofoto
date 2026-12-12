@@ -7,7 +7,7 @@ import {
   Camera, Plus, Link as LinkIcon, Trash2, Eye, 
   CheckCircle, Clock, LogOut, Calendar, User, 
   Image as ImageIcon, CheckSquare, Loader2,
-  RefreshCw, AlertTriangle
+  RefreshCw, AlertTriangle, Check, Search, Copy
 } from 'lucide-react';
 
 interface DashboardListProps {
@@ -33,6 +33,16 @@ export default function DashboardList({
     initialDriveAuthError || null
   );
   const [isReconnecting, setIsReconnecting] = useState(false);
+  const [togglingDeliveryId, setTogglingDeliveryId] = useState<string | null>(null);
+  const [deliveryFilter, setDeliveryFilter] = useState<'all' | 'pending' | 'delivered'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [deliveryError, setDeliveryError] = useState<{
+    message: string;
+    isMigration?: boolean;
+  } | null>(null);
+  const [copiedSql, setCopiedSql] = useState(false);
+
+  const MIGRATION_SQL = `ALTER TABLE sessions\nADD COLUMN IF NOT EXISTS edited_delivered BOOLEAN NOT NULL DEFAULT FALSE,\nADD COLUMN IF NOT EXISTS edited_delivered_at TIMESTAMPTZ;`;
 
   useEffect(() => {
     // Sincronização automática se o painel carregar sem sessões
@@ -144,6 +154,110 @@ export default function DashboardList({
       setDeletingId(null);
     }
   };
+
+  const handleToggleDelivered = async (session: {
+    id: string;
+    edited_delivered?: boolean | null;
+    edited_delivered_at?: string | null;
+  }) => {
+    if (togglingDeliveryId === session.id) return;
+
+    const previousValue = Boolean(session.edited_delivered);
+    const previousAt = session.edited_delivered_at ?? null;
+    const nextValue = !previousValue;
+    const optimisticAt = nextValue ? new Date().toISOString() : null;
+
+    setDeliveryError(null);
+    setTogglingDeliveryId(session.id);
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === session.id
+          ? { ...s, edited_delivered: nextValue, edited_delivered_at: optimisticAt }
+          : s
+      )
+    );
+
+    try {
+      const response = await fetch(`/api/sessions/${session.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ edited_delivered: nextValue }),
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === session.id
+              ? { ...s, edited_delivered: previousValue, edited_delivered_at: previousAt }
+              : s
+          )
+        );
+        setDeliveryError({
+          message: data.error || 'Erro ao atualizar status de entrega.',
+          isMigration: data.code === 'MISSING_MIGRATION',
+        });
+        return;
+      }
+
+      if (data?.session) {
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === session.id
+              ? {
+                  ...s,
+                  edited_delivered: Boolean(data.session.edited_delivered),
+                  edited_delivered_at: data.session.edited_delivered_at ?? null,
+                }
+              : s
+          )
+        );
+      }
+    } catch (error: unknown) {
+      console.error('Erro ao atualizar entrega:', error);
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === session.id
+            ? { ...s, edited_delivered: previousValue, edited_delivered_at: previousAt }
+            : s
+        )
+      );
+      setDeliveryError({
+        message: 'Erro de conexão ao salvar o status de entrega.',
+      });
+    } finally {
+      setTogglingDeliveryId(null);
+    }
+  };
+
+  const handleCopyMigrationSql = async () => {
+    try {
+      await navigator.clipboard.writeText(MIGRATION_SQL);
+      setCopiedSql(true);
+      setTimeout(() => setCopiedSql(false), 2000);
+    } catch (err) {
+      console.error('Erro ao copiar SQL:', err);
+    }
+  };
+
+  const deliveredCount = sessions.filter((s) => Boolean(s.edited_delivered)).length;
+  const pendingDeliveryCount = sessions.length - deliveredCount;
+
+  const filteredSessions = sessions.filter((session) => {
+    const isDelivered = Boolean(session.edited_delivered);
+    if (deliveryFilter === 'delivered' && !isDelivered) return false;
+    if (deliveryFilter === 'pending' && isDelivered) return false;
+
+    if (searchQuery.trim() !== '') {
+      const query = searchQuery.toLowerCase();
+      const clientName = (session.client_name || '').toLowerCase();
+      const sessionName = (session.name || '').toLowerCase();
+      if (!clientName.includes(query) && !sessionName.includes(query)) {
+        return false;
+      }
+    }
+    return true;
+  });
 
   return (
     <div className="min-h-screen bg-dark-bg text-foreground flex flex-col font-sans">
@@ -260,6 +374,60 @@ export default function DashboardList({
           </div>
         )}
 
+        {/* Erro ao salvar entrega / Migração pendente */}
+        {deliveryError && (
+          <div
+            className={`mb-6 p-4 rounded-xl border flex flex-col gap-3 ${
+              deliveryError.isMigration
+                ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                : 'bg-red-500/10 border-red-500/30 text-red-200'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-start gap-3 text-sm">
+                <AlertTriangle
+                  className={`w-5 h-5 shrink-0 mt-0.5 ${
+                    deliveryError.isMigration ? 'text-amber-400' : 'text-red-400'
+                  }`}
+                />
+                <div>
+                  <strong className="font-semibold block mb-1">
+                    {deliveryError.isMigration
+                      ? 'Atualização rápida necessária no Supabase'
+                      : 'Não foi possível salvar a marcação'}
+                  </strong>
+                  <p className="font-light leading-relaxed opacity-90">
+                    {deliveryError.message}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeliveryError(null)}
+                className="text-xs opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+              >
+                Fechar
+              </button>
+            </div>
+
+            {deliveryError.isMigration && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-zinc-950/70 border border-amber-500/20 rounded-lg p-3">
+                <pre className="text-xs font-mono text-amber-100 overflow-x-auto whitespace-pre-wrap">
+                  {MIGRATION_SQL}
+                </pre>
+                <button
+                  type="button"
+                  onClick={handleCopyMigrationSql}
+                  className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>{copiedSql ? 'SQL Copiado!' : 'Copiar SQL'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Lista de Sessões */}
         {sessions.length === 0 ? (
           <div className="flex flex-col items-center justify-center text-center p-10 sm:p-16 border border-dashed border-dark-border/80 rounded-2xl bg-dark-card/20 max-w-2xl mx-auto mt-8">
@@ -289,119 +457,249 @@ export default function DashboardList({
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {sessions.map((session) => {
-              const totalPhotos = session.photos?.length || 0;
-              const selectedPhotos = session.selections?.length || 0;
-              const isCompleted = session.status === 'closed';
-
-              return (
-                <div 
-                  key={session.id}
-                  className="bg-dark-card border border-dark-border hover:border-zinc-700 rounded-xl p-6 flex flex-col justify-between transition-all duration-300 hover:translate-y-[-2px] relative overflow-hidden group"
+          <>
+            {/* Barra de Filtros e Busca */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeliveryFilter('all')}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-medium border transition-all cursor-pointer ${
+                    deliveryFilter === 'all'
+                      ? 'bg-gold-premium/15 border-gold-premium/40 text-gold-premium'
+                      : 'bg-dark-card border-dark-border text-text-muted hover:text-white hover:border-zinc-700'
+                  }`}
                 >
-                  {/* Status Banner */}
-                  <div className="absolute top-0 left-0 right-0 h-[3px] bg-dark-border group-hover:bg-zinc-700 transition-colors" />
+                  Todas ({sessions.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeliveryFilter('pending')}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-medium border transition-all cursor-pointer ${
+                    deliveryFilter === 'pending'
+                      ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                      : 'bg-dark-card border-dark-border text-text-muted hover:text-white hover:border-zinc-700'
+                  }`}
+                >
+                  Falta entregar ({pendingDeliveryCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeliveryFilter('delivered')}
+                  className={`px-3.5 py-2 rounded-lg text-xs font-medium border transition-all cursor-pointer ${
+                    deliveryFilter === 'delivered'
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                      : 'bg-dark-card border-dark-border text-text-muted hover:text-white hover:border-zinc-700'
+                  }`}
+                >
+                  Entregues ({deliveredCount})
+                </button>
+              </div>
 
-                  <div>
-                    {/* Linha Superior: Nome Cliente e Badge Status */}
-                    <div className="flex items-start justify-between gap-4 mb-4">
-                      <div className="flex items-center gap-2 text-white">
-                        <User className="w-4 h-4 text-gold-premium" />
-                        <h3 className="font-medium text-lg leading-tight group-hover:text-gold-premium transition-colors">
-                          {session.client_name}
-                        </h3>
-                      </div>
-                      
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${
-                        isCompleted 
-                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/25' 
-                          : 'bg-amber-500/10 text-amber-400 border border-amber-500/25'
-                      }`}>
-                        {isCompleted ? (
-                          <CheckCircle className="w-3.5 h-3.5" />
-                        ) : (
-                          <Clock className="w-3.5 h-3.5" />
-                        )}
-                        {isCompleted ? 'Seleção concluída' : 'Aguardando seleção'}
-                      </span>
-                    </div>
+              <div className="relative w-full md:w-64">
+                <Search className="w-4 h-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar cliente..."
+                  className="w-full pl-9 pr-3 py-2 rounded-lg bg-dark-card border border-dark-border text-sm text-white placeholder:text-text-muted focus:outline-none focus:border-gold-premium/50 transition-colors"
+                />
+              </div>
+            </div>
 
-                    {/* Nome do Ensaio */}
-                    <p className="text-white font-serif text-xl font-medium tracking-tight mb-6">
-                      {session.name}
-                    </p>
+            {filteredSessions.length === 0 ? (
+              <div className="flex flex-col items-center justify-center text-center p-10 border border-dashed border-dark-border/80 rounded-2xl bg-dark-card/20">
+                <p className="text-text-muted text-sm mb-4">
+                  Nenhuma sessão encontrada para este filtro.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeliveryFilter('all');
+                    setSearchQuery('');
+                  }}
+                  className="px-4 py-2 rounded-lg border border-dark-border bg-zinc-900/60 hover:bg-zinc-800 text-xs font-medium text-white cursor-pointer transition-colors"
+                >
+                  Mostrar todas as sessões
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {filteredSessions.map((session) => {
+                  const totalPhotos = session.photos?.length || 0;
+                  const selectedPhotos = session.selections?.length || 0;
+                  const isCompleted = session.status === 'closed';
+                  const isDelivered = Boolean(session.edited_delivered);
+                  const isTogglingDelivery = togglingDeliveryId === session.id;
 
-                    {/* Metadados */}
-                    <div className="space-y-2.5 border-t border-dark-border/40 pt-4 mb-6">
-                      <div className="flex items-center gap-2 text-text-muted text-sm font-light">
-                        <Calendar className="w-4 h-4" />
-                        <span>Data: {session.session_date ? new Date(session.session_date).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : '—'}</span>
-                      </div>
-                      
-                      <div className="flex items-center gap-2 text-text-muted text-sm font-light">
-                        <ImageIcon className="w-4 h-4" />
-                        <span>Fotos do preview: {totalPhotos} arquivos</span>
-                      </div>
-
-                      <div className="flex items-center gap-2 text-text-muted text-sm font-light">
-                        <CheckSquare className="w-4 h-4" />
-                        <span className={isCompleted ? 'text-emerald-400 font-medium' : ''}>
-                          Selecionadas: {selectedPhotos} de {session.max_selections}
-                        </span>
-                      </div>
-
-                      {isCompleted && session.selections && session.selections.length > 0 && (
-                        <div className="flex items-center gap-2 text-text-muted text-sm font-light">
-                          <Clock className="w-4 h-4 text-emerald-400" />
-                          <span>Finalizado em: <strong className="text-white font-normal">{new Date(session.selections[0].selected_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</strong></span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Ações */}
-                  <div className="grid grid-cols-3 gap-2.5 pt-4 border-t border-dark-border/40">
-                    <Link
-                      href={`/dashboard/sessao/${session.id}`}
-                      className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-dark-border bg-zinc-900/50 hover:bg-zinc-800 text-white text-xs font-medium transition-all cursor-pointer"
-                      title="Visualizar Detalhes"
-                    >
-                      <Eye className="w-4 h-4 text-gold-premium" />
-                      <span>Ver</span>
-                    </Link>
-
-                    <button
-                      onClick={() => handleCopyLinkClick(session)}
-                      className={`flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border text-xs font-medium transition-all cursor-pointer ${
-                        copySuccess === session.id
-                          ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
-                          : 'border-dark-border bg-zinc-900/50 hover:bg-zinc-800 text-white'
+                  return (
+                    <div 
+                      key={session.id}
+                      className={`bg-dark-card border rounded-xl p-6 flex flex-col justify-between transition-all duration-300 hover:translate-y-[-2px] relative overflow-hidden group ${
+                        isDelivered
+                          ? 'border-emerald-500/30 hover:border-emerald-500/50'
+                          : 'border-dark-border hover:border-zinc-700'
                       }`}
-                      title="Copiar Link para Cliente"
                     >
-                      <LinkIcon className="w-4 h-4 text-gold-premium" />
-                      <span>{copySuccess === session.id ? 'Copiado!' : 'Link'}</span>
-                    </button>
+                      {/* Status Banner */}
+                      <div
+                        className={`absolute top-0 left-0 right-0 h-[3px] transition-colors ${
+                          isDelivered
+                            ? 'bg-emerald-500/80'
+                            : isCompleted
+                            ? 'bg-gold-premium/50 group-hover:bg-gold-premium'
+                            : 'bg-dark-border group-hover:bg-zinc-700'
+                        }`}
+                      />
 
-                    <button
-                      onClick={() => handleDeleteSession(session.id)}
-                      disabled={deletingId === session.id}
-                      className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-dark-border bg-zinc-900/50 hover:bg-red-500/10 hover:border-red-500/30 hover:text-red-400 text-text-muted text-xs font-medium transition-all cursor-pointer disabled:opacity-50"
-                      title="Excluir Sessão"
-                    >
-                      {deletingId === session.id ? (
-                        <Loader2 className="w-4 h-4 animate-spin text-red-400" />
-                      ) : (
-                        <Trash2 className="w-4 h-4" />
-                      )}
-                      <span>Excluir</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                      <div>
+                        {/* Linha Superior: Nome Cliente e Badge Status */}
+                        <div className="flex items-start justify-between gap-4 mb-4">
+                          <div className="flex items-center gap-2 text-white">
+                            <User className="w-4 h-4 text-gold-premium" />
+                            <h3 className="font-medium text-lg leading-tight group-hover:text-gold-premium transition-colors">
+                              {session.client_name}
+                            </h3>
+                          </div>
+                          
+                          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium shrink-0 ${
+                            isCompleted 
+                              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/25' 
+                              : 'bg-amber-500/10 text-amber-400 border border-amber-500/25'
+                          }`}>
+                            {isCompleted ? (
+                              <CheckCircle className="w-3.5 h-3.5" />
+                            ) : (
+                              <Clock className="w-3.5 h-3.5" />
+                            )}
+                            {isCompleted ? 'Seleção concluída' : 'Aguardando seleção'}
+                          </span>
+                        </div>
+
+                        {/* Nome do Ensaio */}
+                        <p className="text-white font-serif text-xl font-medium tracking-tight mb-6">
+                          {session.name}
+                        </p>
+
+                        {/* Metadados */}
+                        <div className="space-y-2.5 border-t border-dark-border/40 pt-4 mb-5">
+                          <div className="flex items-center gap-2 text-text-muted text-sm font-light">
+                            <Calendar className="w-4 h-4" />
+                            <span>Data: {session.session_date ? new Date(session.session_date).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : '—'}</span>
+                          </div>
+                          
+                          <div className="flex items-center gap-2 text-text-muted text-sm font-light">
+                            <ImageIcon className="w-4 h-4" />
+                            <span>Fotos do preview: {totalPhotos} arquivos</span>
+                          </div>
+
+                          <div className="flex items-center gap-2 text-text-muted text-sm font-light">
+                            <CheckSquare className="w-4 h-4" />
+                            <span className={isCompleted ? 'text-emerald-400 font-medium' : ''}>
+                              Selecionadas: {selectedPhotos} de {session.max_selections}
+                            </span>
+                          </div>
+
+                          {isCompleted && session.selections && session.selections.length > 0 && (
+                            <div className="flex items-center gap-2 text-text-muted text-sm font-light">
+                              <Clock className="w-4 h-4 text-emerald-400" />
+                              <span>Finalizado em: <strong className="text-white font-normal">{new Date(session.selections[0].selected_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</strong></span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div>
+                        {/* Check de Entrega das Fotos Editadas */}
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={isDelivered}
+                          onClick={() => handleToggleDelivered(session)}
+                          disabled={isTogglingDelivery}
+                          className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border text-xs font-medium transition-all mb-4 cursor-pointer disabled:opacity-70 ${
+                            isDelivered
+                              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/15'
+                              : 'border-dark-border bg-zinc-900/60 hover:border-gold-premium/40 hover:bg-zinc-900 text-text-muted hover:text-white'
+                          }`}
+                          title={
+                            isDelivered
+                              ? 'Clique para desmarcar como entregue'
+                              : 'Marcar fotos editadas como entregues'
+                          }
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <span
+                              className={`w-4.5 h-4.5 rounded flex items-center justify-center border transition-colors shrink-0 ${
+                                isDelivered
+                                  ? 'bg-emerald-500 border-emerald-400 text-zinc-950'
+                                  : 'bg-zinc-950/70 border-zinc-600'
+                              }`}
+                            >
+                              {isTogglingDelivery ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : isDelivered ? (
+                                <Check className="w-3 h-3 stroke-[3]" />
+                              ) : null}
+                            </span>
+                            <span>
+                              {isDelivered ? 'Editadas entregues' : 'Marcar editadas como entregues'}
+                            </span>
+                          </span>
+
+                          {isDelivered && session.edited_delivered_at && (
+                            <span className="text-[11px] text-emerald-400/80 font-normal shrink-0">
+                              {new Date(session.edited_delivered_at).toLocaleDateString('pt-BR')}
+                            </span>
+                          )}
+                        </button>
+
+                        {/* Ações */}
+                        <div className="grid grid-cols-3 gap-2.5 pt-4 border-t border-dark-border/40">
+                          <Link
+                            href={`/dashboard/sessao/${session.id}`}
+                            className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-dark-border bg-zinc-900/50 hover:bg-zinc-800 text-white text-xs font-medium transition-all cursor-pointer"
+                            title="Visualizar Detalhes"
+                          >
+                            <Eye className="w-4 h-4 text-gold-premium" />
+                            <span>Ver</span>
+                          </Link>
+
+                          <button
+                            onClick={() => handleCopyLinkClick(session)}
+                            className={`flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border text-xs font-medium transition-all cursor-pointer ${
+                              copySuccess === session.id
+                                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
+                                : 'border-dark-border bg-zinc-900/50 hover:bg-zinc-800 text-white'
+                            }`}
+                            title="Copiar Link para Cliente"
+                          >
+                            <LinkIcon className="w-4 h-4 text-gold-premium" />
+                            <span>{copySuccess === session.id ? 'Copiado!' : 'Link'}</span>
+                          </button>
+
+                          <button
+                            onClick={() => handleDeleteSession(session.id)}
+                            disabled={deletingId === session.id}
+                            className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-dark-border bg-zinc-900/50 hover:bg-red-500/10 hover:border-red-500/30 hover:text-red-400 text-text-muted text-xs font-medium transition-all cursor-pointer disabled:opacity-50"
+                            title="Excluir Sessão"
+                          >
+                            {deletingId === session.id ? (
+                              <Loader2 className="w-4 h-4 animate-spin text-red-400" />
+                            ) : (
+                              <Trash2 className="w-4 h-4" />
+                            )}
+                            <span>Excluir</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </main>
 

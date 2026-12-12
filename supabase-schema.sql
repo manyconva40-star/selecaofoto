@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   share_token TEXT UNIQUE,            -- token público para link da galeria
   max_selections INTEGER DEFAULT 0,   -- 0 = sem limite
   status TEXT DEFAULT 'active',       -- active | closed
+  edited_delivered BOOLEAN NOT NULL DEFAULT FALSE,
+  edited_delivered_at TIMESTAMPTZ,
   cover_image_url TEXT,               -- URL da foto de capa (hero banner)
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
