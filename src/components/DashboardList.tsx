@@ -554,27 +554,62 @@ export default function DashboardList({
                       />
 
                       <div>
-                        {/* Linha Superior: Nome Cliente e Badge Status */}
-                        <div className="flex items-start justify-between gap-4 mb-4">
-                          <div className="flex items-center gap-2 text-white">
-                            <User className="w-4 h-4 text-gold-premium" />
-                            <h3 className="font-medium text-lg leading-tight group-hover:text-gold-premium transition-colors">
+                        {/* Linha Superior: Nome Cliente, Badge Status e Check de Entrega */}
+                        <div className="flex items-start justify-between gap-3 mb-4">
+                          <div className="flex items-center gap-2 text-white min-w-0">
+                            <User className="w-4 h-4 text-gold-premium shrink-0" />
+                            <h3 className="font-medium text-lg leading-tight group-hover:text-gold-premium transition-colors truncate">
                               {session.client_name}
                             </h3>
                           </div>
                           
-                          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium shrink-0 ${
-                            isCompleted 
-                              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/25' 
-                              : 'bg-amber-500/10 text-amber-400 border border-amber-500/25'
-                          }`}>
-                            {isCompleted ? (
-                              <CheckCircle className="w-3.5 h-3.5" />
-                            ) : (
-                              <Clock className="w-3.5 h-3.5" />
-                            )}
-                            {isCompleted ? 'Seleção concluída' : 'Aguardando seleção'}
-                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium shrink-0 ${
+                              isCompleted 
+                                ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/25' 
+                                : 'bg-amber-500/10 text-amber-400 border border-amber-500/25'
+                            }`}>
+                              {isCompleted ? (
+                                <CheckCircle className="w-3.5 h-3.5" />
+                              ) : (
+                                <Clock className="w-3.5 h-3.5" />
+                              )}
+                              {isCompleted ? 'Seleção concluída' : 'Aguardando seleção'}
+                            </span>
+
+                            <button
+                              type="button"
+                              role="checkbox"
+                              aria-checked={isDelivered}
+                              aria-label={
+                                isDelivered
+                                  ? 'Fotos editadas entregues (clique para desmarcar)'
+                                  : 'Marcar fotos editadas como entregues'
+                              }
+                              onClick={() => handleToggleDelivered(session)}
+                              disabled={isTogglingDelivery}
+                              title={
+                                isDelivered
+                                  ? `Editadas entregues${
+                                      session.edited_delivered_at
+                                        ? ` em ${new Date(session.edited_delivered_at).toLocaleDateString('pt-BR')}`
+                                        : ''
+                                    } — clique para desmarcar`
+                                  : 'Marcar fotos editadas como entregues'
+                              }
+                              className={`w-6.5 h-6.5 rounded-md flex items-center justify-center border transition-all cursor-pointer shrink-0 disabled:opacity-70 ${
+                                isDelivered
+                                  ? 'bg-emerald-500 border-emerald-400 text-zinc-950 hover:bg-emerald-400'
+                                  : 'bg-zinc-950/70 border-zinc-600 hover:border-gold-premium hover:bg-zinc-900'
+                              }`}
+                            >
+                              {isTogglingDelivery ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-gold-premium" />
+                              ) : isDelivered ? (
+                                <Check className="w-4 h-4 stroke-[3]" />
+                              ) : null}
+                            </button>
+                          </div>
                         </div>
 
                         {/* Nome do Ensaio */}
@@ -583,7 +618,7 @@ export default function DashboardList({
                         </p>
 
                         {/* Metadados */}
-                        <div className="space-y-2.5 border-t border-dark-border/40 pt-4 mb-5">
+                        <div className="space-y-2.5 border-t border-dark-border/40 pt-4 mb-6">
                           <div className="flex items-center gap-2 text-text-muted text-sm font-light">
                             <Calendar className="w-4 h-4" />
                             <span>Data: {session.session_date ? new Date(session.session_date).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : '—'}</span>
@@ -610,53 +645,8 @@ export default function DashboardList({
                         </div>
                       </div>
 
-                      <div>
-                        {/* Check de Entrega das Fotos Editadas */}
-                        <button
-                          type="button"
-                          role="checkbox"
-                          aria-checked={isDelivered}
-                          onClick={() => handleToggleDelivered(session)}
-                          disabled={isTogglingDelivery}
-                          className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border text-xs font-medium transition-all mb-4 cursor-pointer disabled:opacity-70 ${
-                            isDelivered
-                              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/15'
-                              : 'border-dark-border bg-zinc-900/60 hover:border-gold-premium/40 hover:bg-zinc-900 text-text-muted hover:text-white'
-                          }`}
-                          title={
-                            isDelivered
-                              ? 'Clique para desmarcar como entregue'
-                              : 'Marcar fotos editadas como entregues'
-                          }
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <span
-                              className={`w-4.5 h-4.5 rounded flex items-center justify-center border transition-colors shrink-0 ${
-                                isDelivered
-                                  ? 'bg-emerald-500 border-emerald-400 text-zinc-950'
-                                  : 'bg-zinc-950/70 border-zinc-600'
-                              }`}
-                            >
-                              {isTogglingDelivery ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              ) : isDelivered ? (
-                                <Check className="w-3 h-3 stroke-[3]" />
-                              ) : null}
-                            </span>
-                            <span>
-                              {isDelivered ? 'Editadas entregues' : 'Marcar editadas como entregues'}
-                            </span>
-                          </span>
-
-                          {isDelivered && session.edited_delivered_at && (
-                            <span className="text-[11px] text-emerald-400/80 font-normal shrink-0">
-                              {new Date(session.edited_delivered_at).toLocaleDateString('pt-BR')}
-                            </span>
-                          )}
-                        </button>
-
-                        {/* Ações */}
-                        <div className="grid grid-cols-3 gap-2.5 pt-4 border-t border-dark-border/40">
+                      {/* Ações */}
+                      <div className="grid grid-cols-3 gap-2.5 pt-4 border-t border-dark-border/40">
                           <Link
                             href={`/dashboard/sessao/${session.id}`}
                             className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-dark-border bg-zinc-900/50 hover:bg-zinc-800 text-white text-xs font-medium transition-all cursor-pointer"
@@ -693,7 +683,6 @@ export default function DashboardList({
                             <span>Excluir</span>
                           </button>
                         </div>
-                      </div>
                     </div>
                   );
                 })}
