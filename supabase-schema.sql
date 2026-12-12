@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   status TEXT DEFAULT 'active',       -- active | closed
   edited_delivered BOOLEAN NOT NULL DEFAULT FALSE,
   edited_delivered_at TIMESTAMPTZ,
+  delivery_deadline_days INTEGER NOT NULL DEFAULT 30,
   cover_image_url TEXT,               -- URL da foto de capa (hero banner)
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()

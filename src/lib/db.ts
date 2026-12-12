@@ -18,6 +18,7 @@ export interface DbSession {
   status?: string;
   edited_delivered?: boolean;
   edited_delivered_at?: string | null;
+  delivery_deadline_days?: number | null;
   cover_image_url?: string | null;
   created_at?: string;
   updated_at?: string;

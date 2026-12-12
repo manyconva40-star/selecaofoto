@@ -21,15 +21,38 @@ export async function PATCH(
     }
 
     const body = await request.json();
-    if (typeof body?.edited_delivered !== 'boolean') {
+    const updateFields: Record<string, unknown> = {};
+
+    if (body?.edited_delivered !== undefined) {
+      if (typeof body.edited_delivered !== 'boolean') {
+        return NextResponse.json(
+          { error: 'Parâmetro edited_delivered inválido. Informe true ou false.' },
+          { status: 400 }
+        );
+      }
+      updateFields.edited_delivered = body.edited_delivered;
+      updateFields.edited_delivered_at = body.edited_delivered
+        ? new Date().toISOString()
+        : null;
+    }
+
+    if (body?.delivery_deadline_days !== undefined) {
+      const parsedDays = parseInt(String(body.delivery_deadline_days), 10);
+      if (!Number.isFinite(parsedDays) || parsedDays < 1) {
+        return NextResponse.json(
+          { error: 'O prazo de entrega deve ser de pelo menos 1 dia.' },
+          { status: 400 }
+        );
+      }
+      updateFields.delivery_deadline_days = parsedDays;
+    }
+
+    if (Object.keys(updateFields).length === 0) {
       return NextResponse.json(
-        { error: 'Parâmetro edited_delivered inválido. Informe true ou false.' },
+        { error: 'Nenhum campo válido enviado para atualização.' },
         { status: 400 }
       );
     }
-
-    const editedDelivered = body.edited_delivered;
-    const editedDeliveredAt = editedDelivered ? new Date().toISOString() : null;
 
     const { data: dbSession, error: sessionError } = await supabaseAdmin
       .from('sessions')
@@ -53,26 +76,24 @@ export async function PATCH(
 
     const { data: updatedSession, error: updateError } = await supabaseAdmin
       .from('sessions')
-      .update({
-        edited_delivered: editedDelivered,
-        edited_delivered_at: editedDeliveredAt,
-      })
+      .update(updateFields)
       .eq('id', id)
-      .select('id, edited_delivered, edited_delivered_at')
+      .select('*')
       .single();
 
     if (updateError) {
-      console.error('Erro ao atualizar entrega no Supabase:', updateError);
+      console.error('Erro ao atualizar sessão no Supabase:', updateError);
       const isMissingColumn =
         updateError.code === 'PGRST204' ||
         updateError.code === '42703' ||
-        updateError.message?.includes('edited_delivered');
+        updateError.message?.includes('edited_delivered') ||
+        updateError.message?.includes('delivery_deadline_days');
 
       if (isMissingColumn) {
         return NextResponse.json(
           {
             error:
-              'As colunas de entrega ainda não existem no Supabase. Execute o script supabase/add_edited_delivered.sql no SQL Editor do Supabase.',
+              'As colunas de entrega/prazo ainda não existem no Supabase. Execute as migrações SQL pendentes no SQL Editor do Supabase.',
             code: 'MISSING_MIGRATION',
           },
           { status: 500 }
@@ -80,7 +101,7 @@ export async function PATCH(
       }
 
       return NextResponse.json(
-        { error: 'Erro ao atualizar status de entrega no banco de dados.' },
+        { error: 'Erro ao atualizar sessão no banco de dados.' },
         { status: 500 }
       );
     }
@@ -91,8 +112,7 @@ export async function PATCH(
     if (localIdx >= 0) {
       local.sessions[localIdx] = {
         ...local.sessions[localIdx],
-        edited_delivered: editedDelivered,
-        edited_delivered_at: editedDeliveredAt,
+        ...updateFields,
       };
       writeLocalDb(local);
     }

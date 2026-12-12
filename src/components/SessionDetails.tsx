@@ -6,8 +6,13 @@ import { useRouter } from 'next/navigation';
 import { 
   Camera, ArrowLeft, Download, ExternalLink, 
   Trash2, User, Calendar, CheckSquare, 
-  Image as ImageIcon, Check, Link as LinkIcon, Plus, Loader2
+  Image as ImageIcon, Check, Link as LinkIcon, Plus, Loader2,
+  CalendarClock
 } from 'lucide-react';
+import {
+  getDeliveryDeadlineInfo,
+  formatDeadlineCountdown,
+} from '@/utils/deliveryDeadline';
 
 interface SessionDetailsProps {
   sessionData: any;
@@ -26,6 +31,22 @@ export default function SessionDetails({ sessionData, photosData }: SessionDetai
     sessionData.edited_delivered_at ?? null
   );
   const [isTogglingDelivery, setIsTogglingDelivery] = useState(false);
+  const [deadlineDays, setDeadlineDays] = useState<number>(
+    typeof sessionData.delivery_deadline_days === 'number' &&
+      sessionData.delivery_deadline_days >= 1
+      ? sessionData.delivery_deadline_days
+      : 30
+  );
+  const [isEditingDeadline, setIsEditingDeadline] = useState(false);
+  const [deadlineInput, setDeadlineInput] = useState<string>(String(deadlineDays));
+  const [isSavingDeadline, setIsSavingDeadline] = useState(false);
+
+  const deadlineInfo = getDeliveryDeadlineInfo(
+    sessionData.session_date,
+    sessionData.created_at,
+    deadlineDays,
+    isDelivered
+  );
 
   const selectedPhotos = photos.filter((p) => p.is_selected);
   const totalPhotos = photos.length;
@@ -133,6 +154,37 @@ export default function SessionDetails({ sessionData, photosData }: SessionDetai
     }
   };
 
+  const handleSaveDeadline = async () => {
+    const parsed = parseInt(deadlineInput, 10);
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      alert('Informe um prazo de pelo menos 1 dia.');
+      return;
+    }
+
+    setIsSavingDeadline(true);
+    try {
+      const response = await fetch(`/api/sessions/${sessionData.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ delivery_deadline_days: parsed }),
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        alert(data.error || 'Erro ao atualizar prazo de entrega.');
+        return;
+      }
+
+      setDeadlineDays(parsed);
+      setIsEditingDeadline(false);
+    } catch (error) {
+      console.error('Erro ao atualizar prazo:', error);
+      alert('Erro de conexão ao salvar prazo.');
+    } finally {
+      setIsSavingDeadline(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-dark-bg text-foreground flex flex-col font-sans">
       {/* Header */}
@@ -226,6 +278,88 @@ export default function SessionDetails({ sessionData, photosData }: SessionDetai
                   <div className="flex items-center gap-1.5">
                     <CheckSquare className="w-4 h-4 text-gold-premium" />
                     <span>Selecionadas em: <strong className="text-white font-normal">{new Date(sessionData.selected_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</strong></span>
+                  </div>
+                )}
+
+                {deadlineInfo && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CalendarClock
+                      className={`w-4 h-4 ${
+                        deadlineInfo.urgency === 'overdue' || deadlineInfo.urgency === 'today'
+                          ? 'text-red-400'
+                          : deadlineInfo.urgency === 'critical'
+                          ? 'text-orange-400'
+                          : deadlineInfo.urgency === 'warning'
+                          ? 'text-amber-400'
+                          : deadlineInfo.urgency === 'delivered'
+                          ? 'text-emerald-400'
+                          : 'text-gold-premium'
+                      }`}
+                    />
+                    <span>
+                      Prazo:{' '}
+                      <strong className="text-white font-normal">
+                        {deadlineInfo.formattedDueDate}
+                      </strong>{' '}
+                      <span className="text-xs text-text-muted">({deadlineDays}d)</span>
+                    </span>
+
+                    {!isDelivered && (
+                      <span
+                        className={`text-xs px-2 py-0.5 rounded-full border ${
+                          deadlineInfo.urgency === 'overdue' || deadlineInfo.urgency === 'today'
+                            ? 'bg-red-500/15 text-red-300 border-red-500/40 font-semibold'
+                            : deadlineInfo.urgency === 'critical'
+                            ? 'bg-orange-500/15 text-orange-300 border-orange-500/35 font-semibold'
+                            : deadlineInfo.urgency === 'warning'
+                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/30 font-medium'
+                            : 'bg-zinc-900 text-text-muted border-dark-border'
+                        }`}
+                      >
+                        {formatDeadlineCountdown(deadlineInfo.daysRemaining)}
+                      </span>
+                    )}
+
+                    {isEditingDeadline ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min="1"
+                          value={deadlineInput}
+                          onChange={(e) => setDeadlineInput(e.target.value)}
+                          className="w-16 bg-zinc-900 border border-dark-border rounded px-2 py-0.5 text-xs text-white focus:outline-none focus:border-gold-premium"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSaveDeadline}
+                          disabled={isSavingDeadline}
+                          className="px-2 py-0.5 rounded bg-gold-premium text-zinc-950 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                        >
+                          {isSavingDeadline ? 'Salvando...' : 'Salvar'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsEditingDeadline(false);
+                            setDeadlineInput(String(deadlineDays));
+                          }}
+                          className="px-2 py-0.5 rounded border border-dark-border text-xs text-text-muted hover:text-white cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeadlineInput(String(deadlineDays));
+                          setIsEditingDeadline(true);
+                        }}
+                        className="text-xs text-gold-premium/80 hover:text-gold-premium underline cursor-pointer"
+                      >
+                        Alterar prazo
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

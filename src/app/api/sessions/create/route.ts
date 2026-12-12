@@ -22,13 +22,26 @@ export async function POST(request: Request) {
       );
     }
 
-    const { name, client_name, date, max_photos, password } = await request.json();
+    const { name, client_name, date, max_photos, password, delivery_deadline_days } =
+      await request.json();
     // 'name' é o nome da sessão — não existe como coluna separada no schema, será ignorado
 
     // Validação básica
     if (!client_name || !date || !max_photos) {
       return NextResponse.json(
         { error: 'Parâmetros obrigatórios ausentes: client_name, date, max_photos.' },
+        { status: 400 }
+      );
+    }
+
+    const parsedDeadlineDays =
+      delivery_deadline_days !== undefined && delivery_deadline_days !== ''
+        ? parseInt(String(delivery_deadline_days), 10)
+        : 30;
+
+    if (!Number.isFinite(parsedDeadlineDays) || parsedDeadlineDays < 1) {
+      return NextResponse.json(
+        { error: 'O prazo de entrega deve ser de pelo menos 1 dia.' },
         { status: 400 }
       );
     }
@@ -53,22 +66,44 @@ export async function POST(request: Request) {
     const folderId = await createSessionFolder(drive, parentFolderId, client_name, name);
 
     // 3. Salvar metadados da sessão no Supabase
-    const { data: dbSession, error } = await supabaseAdmin
+    const baseSessionInsert = {
+      client_name,
+      session_date: date,
+      max_selections: parseInt(max_photos, 10),
+      password: password && password.trim() !== '' ? password.trim() : null,
+      drive_folder_id: folderId,
+      photographer_id: photographerEmail,
+      photographer_name: photographerName,
+      status: 'active',
+    };
+
+    let { data: dbSession, error } = await supabaseAdmin
       .from('sessions')
       .insert([
         {
-          client_name,
-          session_date: date,
-          max_selections: parseInt(max_photos, 10),
-          password: password && password.trim() !== '' ? password.trim() : null,
-          drive_folder_id: folderId,
-          photographer_id: photographerEmail,
-          photographer_name: photographerName,
-          status: 'active',
+          ...baseSessionInsert,
+          delivery_deadline_days: parsedDeadlineDays,
         },
       ])
       .select()
       .single();
+
+    // Fallback seguro se a coluna delivery_deadline_days ainda não tiver sido criada no Supabase e for o padrão 30
+    if (
+      error &&
+      parsedDeadlineDays === 30 &&
+      (error.code === 'PGRST204' ||
+        error.code === '42703' ||
+        error.message?.includes('delivery_deadline_days'))
+    ) {
+      const retry = await supabaseAdmin
+        .from('sessions')
+        .insert([baseSessionInsert])
+        .select()
+        .single();
+      dbSession = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       console.error('Erro ao salvar sessão no Supabase:', error);

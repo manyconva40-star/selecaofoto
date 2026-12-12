@@ -7,8 +7,13 @@ import {
   Camera, Plus, Link as LinkIcon, Trash2, Eye, 
   CheckCircle, Clock, LogOut, Calendar, User, 
   Image as ImageIcon, CheckSquare, Loader2,
-  RefreshCw, AlertTriangle, Check, Search, Copy
+  RefreshCw, AlertTriangle, Check, Search, Copy,
+  CalendarClock, ArrowUpDown
 } from 'lucide-react';
+import {
+  getDeliveryDeadlineInfo,
+  formatDeadlineCountdown,
+} from '@/utils/deliveryDeadline';
 
 interface DashboardListProps {
   initialSessions: any[];
@@ -35,6 +40,7 @@ export default function DashboardList({
   const [isReconnecting, setIsReconnecting] = useState(false);
   const [togglingDeliveryId, setTogglingDeliveryId] = useState<string | null>(null);
   const [deliveryFilter, setDeliveryFilter] = useState<'all' | 'pending' | 'delivered'>('all');
+  const [sortBy, setSortBy] = useState<'recent' | 'deadline'>('recent');
   const [searchQuery, setSearchQuery] = useState('');
   const [deliveryError, setDeliveryError] = useState<{
     message: string;
@@ -243,21 +249,46 @@ export default function DashboardList({
   const deliveredCount = sessions.filter((s) => Boolean(s.edited_delivered)).length;
   const pendingDeliveryCount = sessions.length - deliveredCount;
 
-  const filteredSessions = sessions.filter((session) => {
-    const isDelivered = Boolean(session.edited_delivered);
-    if (deliveryFilter === 'delivered' && !isDelivered) return false;
-    if (deliveryFilter === 'pending' && isDelivered) return false;
+  const filteredSessions = sessions
+    .filter((session) => {
+      const isDelivered = Boolean(session.edited_delivered);
+      if (deliveryFilter === 'delivered' && !isDelivered) return false;
+      if (deliveryFilter === 'pending' && isDelivered) return false;
 
-    if (searchQuery.trim() !== '') {
-      const query = searchQuery.toLowerCase();
-      const clientName = (session.client_name || '').toLowerCase();
-      const sessionName = (session.name || '').toLowerCase();
-      if (!clientName.includes(query) && !sessionName.includes(query)) {
-        return false;
+      if (searchQuery.trim() !== '') {
+        const query = searchQuery.toLowerCase();
+        const clientName = (session.client_name || '').toLowerCase();
+        const sessionName = (session.name || '').toLowerCase();
+        if (!clientName.includes(query) && !sessionName.includes(query)) {
+          return false;
+        }
       }
-    }
-    return true;
-  });
+      return true;
+    })
+    .sort((a, b) => {
+      if (sortBy !== 'deadline') return 0;
+
+      const aDelivered = Boolean(a.edited_delivered);
+      const bDelivered = Boolean(b.edited_delivered);
+      if (aDelivered !== bDelivered) return aDelivered ? 1 : -1;
+
+      const aInfo = getDeliveryDeadlineInfo(
+        a.session_date,
+        a.created_at,
+        a.delivery_deadline_days,
+        aDelivered
+      );
+      const bInfo = getDeliveryDeadlineInfo(
+        b.session_date,
+        b.created_at,
+        b.delivery_deadline_days,
+        bDelivered
+      );
+      if (!aInfo && !bInfo) return 0;
+      if (!aInfo) return 1;
+      if (!bInfo) return -1;
+      return aInfo.dueDate.getTime() - bInfo.dueDate.getTime();
+    });
 
   return (
     <div className="min-h-screen bg-dark-bg text-foreground flex flex-col font-sans">
@@ -496,15 +527,33 @@ export default function DashboardList({
                 </button>
               </div>
 
-              <div className="relative w-full md:w-64">
-                <Search className="w-4 h-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Buscar cliente..."
-                  className="w-full pl-9 pr-3 py-2 rounded-lg bg-dark-card border border-dark-border text-sm text-white placeholder:text-text-muted focus:outline-none focus:border-gold-premium/50 transition-colors"
-                />
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full md:w-auto">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSortBy((prev) => (prev === 'recent' ? 'deadline' : 'recent'))
+                  }
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium transition-all cursor-pointer shrink-0 ${
+                    sortBy === 'deadline'
+                      ? 'bg-gold-premium/15 border-gold-premium/40 text-gold-premium'
+                      : 'bg-dark-card border-dark-border text-text-muted hover:text-white hover:border-zinc-700'
+                  }`}
+                  title="Alternar ordenação entre mais recentes e prazo de entrega mais próximo"
+                >
+                  <ArrowUpDown className="w-3.5 h-3.5" />
+                  <span>{sortBy === 'deadline' ? 'Prazo mais próximo' : 'Mais recentes'}</span>
+                </button>
+
+                <div className="relative w-full md:w-64">
+                  <Search className="w-4 h-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Buscar cliente..."
+                    className="w-full pl-9 pr-3 py-2 rounded-lg bg-dark-card border border-dark-border text-sm text-white placeholder:text-text-muted focus:outline-none focus:border-gold-premium/50 transition-colors"
+                  />
+                </div>
               </div>
             </div>
 
@@ -532,28 +581,50 @@ export default function DashboardList({
                   const isCompleted = session.status === 'closed';
                   const isDelivered = Boolean(session.edited_delivered);
                   const isTogglingDelivery = togglingDeliveryId === session.id;
+                  const deadlineInfo = getDeliveryDeadlineInfo(
+                    session.session_date,
+                    session.created_at,
+                    session.delivery_deadline_days,
+                    isDelivered
+                  );
+
+                  const cardBgClass = isDelivered
+                    ? 'bg-gradient-to-br from-emerald-950/60 via-[#111F1A] to-dark-card'
+                    : isCompleted
+                    ? 'bg-gradient-to-br from-[#282218] via-[#1E1B14] to-dark-card'
+                    : 'bg-dark-card';
+
+                  const cardBorderClass = isDelivered
+                    ? 'border-emerald-500/45 hover:border-emerald-400/70 shadow-lg shadow-emerald-950/20'
+                    : deadlineInfo?.urgency === 'overdue' || deadlineInfo?.urgency === 'today'
+                    ? 'border-red-500/85 ring-1 ring-red-500/35 hover:border-red-400 shadow-lg shadow-red-950/35'
+                    : deadlineInfo?.urgency === 'critical'
+                    ? 'border-orange-500/75 ring-1 ring-orange-500/25 hover:border-orange-400 shadow-lg shadow-orange-950/25'
+                    : deadlineInfo?.urgency === 'warning'
+                    ? 'border-amber-400/65 ring-1 ring-amber-400/15 hover:border-amber-300/80 shadow-lg shadow-amber-950/20'
+                    : isCompleted
+                    ? 'border-gold-premium/50 hover:border-gold-premium/80 shadow-lg shadow-gold-premium/10'
+                    : 'border-dark-border hover:border-zinc-700';
+
+                  const topBarClass = isDelivered
+                    ? 'bg-emerald-500 group-hover:bg-emerald-400'
+                    : deadlineInfo?.urgency === 'overdue' || deadlineInfo?.urgency === 'today'
+                    ? 'bg-red-500 group-hover:bg-red-400'
+                    : deadlineInfo?.urgency === 'critical'
+                    ? 'bg-orange-500 group-hover:bg-orange-400'
+                    : deadlineInfo?.urgency === 'warning'
+                    ? 'bg-amber-400 group-hover:bg-amber-300'
+                    : isCompleted
+                    ? 'bg-gold-premium/85 group-hover:bg-gold-premium'
+                    : 'bg-dark-border group-hover:bg-zinc-700';
 
                   return (
                     <div 
                       key={session.id}
-                      className={`border rounded-xl p-6 flex flex-col justify-between transition-all duration-300 hover:translate-y-[-2px] relative overflow-hidden group ${
-                        isDelivered
-                          ? 'bg-gradient-to-br from-emerald-950/60 via-[#111F1A] to-dark-card border-emerald-500/45 hover:border-emerald-400/70 shadow-lg shadow-emerald-950/20'
-                          : isCompleted
-                          ? 'bg-gradient-to-br from-[#282218] via-[#1E1B14] to-dark-card border-gold-premium/50 hover:border-gold-premium/80 shadow-lg shadow-gold-premium/10'
-                          : 'bg-dark-card border-dark-border hover:border-zinc-700'
-                      }`}
+                      className={`border rounded-xl p-6 flex flex-col justify-between transition-all duration-300 hover:translate-y-[-2px] relative overflow-hidden group ${cardBgClass} ${cardBorderClass}`}
                     >
                       {/* Status Banner */}
-                      <div
-                        className={`absolute top-0 left-0 right-0 h-[3px] transition-colors ${
-                          isDelivered
-                            ? 'bg-emerald-500 group-hover:bg-emerald-400'
-                            : isCompleted
-                            ? 'bg-gold-premium/85 group-hover:bg-gold-premium'
-                            : 'bg-dark-border group-hover:bg-zinc-700'
-                        }`}
-                      />
+                      <div className={`absolute top-0 left-0 right-0 h-[3px] transition-colors ${topBarClass}`} />
 
                       <div>
                         {/* Linha Superior: Nome Cliente, Badge Status e Check de Entrega */}
@@ -642,6 +713,54 @@ export default function DashboardList({
                             <div className="flex items-center gap-2 text-text-muted text-sm font-light">
                               <Clock className="w-4 h-4 text-emerald-400" />
                               <span>Finalizado em: <strong className="text-white font-normal">{new Date(session.selections[0].selected_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</strong></span>
+                            </div>
+                          )}
+
+                          {deadlineInfo && (
+                            <div className="flex items-center justify-between gap-2 pt-1 text-sm font-light">
+                              <div className="flex items-center gap-2 text-text-muted min-w-0">
+                                <CalendarClock
+                                  className={`w-4 h-4 shrink-0 ${
+                                    deadlineInfo.urgency === 'overdue' || deadlineInfo.urgency === 'today'
+                                      ? 'text-red-400'
+                                      : deadlineInfo.urgency === 'critical'
+                                      ? 'text-orange-400'
+                                      : deadlineInfo.urgency === 'warning'
+                                      ? 'text-amber-400'
+                                      : deadlineInfo.urgency === 'delivered'
+                                      ? 'text-emerald-400'
+                                      : 'text-gold-premium'
+                                  }`}
+                                />
+                                <span className="truncate">
+                                  Prazo: <strong className="text-white font-normal">{deadlineInfo.formattedDueDate}</strong>
+                                  {deadlineInfo.isCustomRush && (
+                                    <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-gold-premium/15 text-gold-premium border border-gold-premium/30 font-medium">
+                                      {deadlineInfo.deadlineDays}d
+                                    </span>
+                                  )}
+                                </span>
+                              </div>
+
+                              {isDelivered ? (
+                                <span className="text-[11px] font-medium text-emerald-400/90 shrink-0">
+                                  Entregue
+                                </span>
+                              ) : (
+                                <span
+                                  className={`text-[11px] px-2 py-0.5 rounded-full border shrink-0 ${
+                                    deadlineInfo.urgency === 'overdue' || deadlineInfo.urgency === 'today'
+                                      ? 'bg-red-500/15 text-red-300 border-red-500/40 font-semibold'
+                                      : deadlineInfo.urgency === 'critical'
+                                      ? 'bg-orange-500/15 text-orange-300 border-orange-500/35 font-semibold'
+                                      : deadlineInfo.urgency === 'warning'
+                                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/30 font-medium'
+                                      : 'bg-zinc-900/80 text-text-muted border-dark-border font-normal'
+                                  }`}
+                                >
+                                  {formatDeadlineCountdown(deadlineInfo.daysRemaining)}
+                                </span>
+                              )}
                             </div>
                           )}
                         </div>
