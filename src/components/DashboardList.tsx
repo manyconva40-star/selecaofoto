@@ -536,19 +536,21 @@ export default function DashboardList({
                   return (
                     <div 
                       key={session.id}
-                      className={`bg-dark-card border rounded-xl p-6 flex flex-col justify-between transition-all duration-300 hover:translate-y-[-2px] relative overflow-hidden group ${
+                      className={`border rounded-xl p-6 flex flex-col justify-between transition-all duration-300 hover:translate-y-[-2px] relative overflow-hidden group ${
                         isDelivered
-                          ? 'border-emerald-500/30 hover:border-emerald-500/50'
-                          : 'border-dark-border hover:border-zinc-700'
+                          ? 'bg-gradient-to-br from-emerald-950/60 via-[#111F1A] to-dark-card border-emerald-500/45 hover:border-emerald-400/70 shadow-lg shadow-emerald-950/20'
+                          : isCompleted
+                          ? 'bg-gradient-to-br from-[#282218] via-[#1E1B14] to-dark-card border-gold-premium/50 hover:border-gold-premium/80 shadow-lg shadow-gold-premium/10'
+                          : 'bg-dark-card border-dark-border hover:border-zinc-700'
                       }`}
                     >
                       {/* Status Banner */}
                       <div
                         className={`absolute top-0 left-0 right-0 h-[3px] transition-colors ${
                           isDelivered
-                            ? 'bg-emerald-500/80'
+                            ? 'bg-emerald-500 group-hover:bg-emerald-400'
                             : isCompleted
-                            ? 'bg-gold-premium/50 group-hover:bg-gold-premium'
+                            ? 'bg-gold-premium/85 group-hover:bg-gold-premium'
                             : 'bg-dark-border group-hover:bg-zinc-700'
                         }`}
                       />
