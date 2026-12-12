@@ -31,7 +31,8 @@ jobs:
             KEY="${{ secrets.SUPABASE_ANON_KEY }}"
           fi
           if [ -z "$KEY" ]; then
-            KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF1bGVyaG9xZGZvam9udnduZHVvIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4MTA5NjM0OCwiZXhwIjoyMDk2NjcyMzQ4fQ.3muUY-7oXW_1c9-SkB4L7BGvqOSeIvb7QWVGh6m0Blc"
+            echo "::error::Defina SUPABASE_SERVICE_ROLE_KEY ou SUPABASE_ANON_KEY nos Secrets do repositório GitHub."
+            exit 1
           fi
 
           echo "SUPABASE_URL=$URL" >> $GITHUB_ENV
