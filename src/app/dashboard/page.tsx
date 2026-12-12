@@ -30,7 +30,7 @@ export default async function DashboardPage() {
   const driveAuthError =
     sessionAny.error === 'RefreshAccessTokenError'
       ? 'Sua sessão do Google expirou. Reconecte sua conta para criar novas sessões ou sincronizar com o Google Drive.'
-      : sessionAny.hasDriveScope === false
+      : sessionAny.hasDriveScope !== true
       ? 'Permissão do Google Drive não concedida. Clique em "Reconectar Google Drive" e marque a caixinha de acesso ao Google Drive na tela de login.'
       : null;
 

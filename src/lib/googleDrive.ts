@@ -152,24 +152,29 @@ export async function deleteFolderFromDrive(drive: any, folderId: string): Promi
  * Verifica se o erro da API do Google Drive foi causado por falta de escopo (permissão não marcada no login)
  */
 export function isDriveScopeError(error: any): boolean {
-  const msg = String(
-    error?.message ||
-      error?.response?.data?.error?.message ||
-      error?.errors?.[0]?.message ||
-      ''
-  ).toLowerCase();
+  const msg = [
+    error?.message,
+    error?.response?.data?.error?.message,
+    error?.response?.data?.error_description,
+    error?.errors?.[0]?.message,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
 
-  const reason = String(
-    error?.errors?.[0]?.reason ||
-      error?.response?.data?.error?.errors?.[0]?.reason ||
-      ''
-  ).toLowerCase();
+  const reasons = [
+    error?.errors?.[0]?.reason,
+    error?.response?.data?.error?.errors?.[0]?.reason,
+    error?.response?.data?.error,
+  ]
+    .filter((v): v is string => typeof v === 'string')
+    .map((v) => v.toLowerCase());
 
   return (
     msg.includes('insufficient authentication scopes') ||
     msg.includes('insufficient permission') ||
-    reason === 'insufficientpermissions' ||
-    reason === 'insufficient_scope'
+    reasons.includes('insufficientpermissions') ||
+    reasons.includes('insufficient_scope')
   );
 }
 
@@ -212,7 +217,7 @@ export function getDriveSessionError(
       status: 401,
     };
   }
-  if (session.hasDriveScope === false) {
+  if (session.hasDriveScope !== true) {
     return {
       error:
         'Permissão do Google Drive não concedida. Clique em "Reconectar Google Drive" e marque a caixinha de acesso ao Google Drive na tela do Google.',

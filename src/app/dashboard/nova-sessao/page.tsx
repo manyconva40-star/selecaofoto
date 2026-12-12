@@ -114,8 +114,9 @@ export default function NovaSessaoPage() {
   };
 
   const sessionHasDriveIssue =
-    (session as any)?.hasDriveScope === false ||
-    (session as any)?.error === 'RefreshAccessTokenError';
+    Boolean(session) &&
+    ((session as any)?.hasDriveScope !== true ||
+      (session as any)?.error === 'RefreshAccessTokenError');
 
   // Redireciona se não estiver logado
   if (authStatus === 'unauthenticated') {
