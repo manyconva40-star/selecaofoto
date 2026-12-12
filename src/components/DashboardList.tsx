@@ -22,6 +22,100 @@ interface DashboardListProps {
   driveAuthError?: string | null;
 }
 
+function getCoverThumbnail(session: {
+  cover_image_url?: string | null;
+  photos?: Array<{ drive_file_id?: string | null }>;
+}): { src: string; posY: number } | null {
+  const coverUrl = session.cover_image_url;
+  if (coverUrl) {
+    try {
+      const parsed = new URL(coverUrl, 'https://placeholder.local');
+      const posParam = Number(parsed.searchParams.get('pos'));
+      const posY = Number.isFinite(posParam) ? Math.max(0, Math.min(100, posParam)) : 50;
+
+      if (parsed.hostname.includes('drive.google.com')) {
+        const fileId = parsed.searchParams.get('id');
+        if (fileId) {
+          return {
+            src: `/api/photos/proxy/${encodeURIComponent(fileId)}?sz=w400`,
+            posY,
+          };
+        }
+      }
+
+      if (coverUrl.startsWith('/api/photos/proxy/')) {
+        parsed.searchParams.set('sz', 'w400');
+        return {
+          src: `${parsed.pathname}${parsed.search}`,
+          posY,
+        };
+      }
+
+      return { src: coverUrl, posY };
+    } catch {
+      return { src: coverUrl, posY: 50 };
+    }
+  }
+
+  const firstFileId = session.photos?.[0]?.drive_file_id;
+  if (firstFileId) {
+    return {
+      src: `/api/photos/proxy/${encodeURIComponent(firstFileId)}?sz=w400`,
+      posY: 50,
+    };
+  }
+
+  return null;
+}
+
+function SessionCoverThumb({
+  session,
+  isDelivered,
+}: {
+  session: {
+    client_name?: string | null;
+    cover_image_url?: string | null;
+    photos?: Array<{ drive_file_id?: string | null }>;
+  };
+  isDelivered: boolean;
+}) {
+  const [hasError, setHasError] = useState(false);
+  const cover = getCoverThumbnail(session);
+
+  if (!cover || hasError) {
+    return (
+      <div
+        className={`w-11 h-11 rounded-lg border flex items-center justify-center shrink-0 ${
+          isDelivered
+            ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-400'
+            : 'bg-zinc-900/90 border-dark-border text-gold-premium'
+        }`}
+      >
+        <User className="w-4 h-4" />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`w-11 h-11 rounded-lg overflow-hidden border shrink-0 bg-zinc-900 ${
+        isDelivered
+          ? 'border-emerald-500/45'
+          : 'border-gold-premium/35 group-hover:border-gold-premium/70'
+      }`}
+    >
+      <img
+        src={cover.src}
+        alt={session.client_name ? `Capa de ${session.client_name}` : 'Miniatura da capa'}
+        loading="lazy"
+        onError={() => setHasError(true)}
+        style={{ objectPosition: `50% ${cover.posY}%` }}
+        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+      />
+    </div>
+  );
+}
+
 export default function DashboardList({
   initialSessions,
   photographerName,
@@ -627,25 +721,28 @@ export default function DashboardList({
                       <div className={`absolute top-0 left-0 right-0 h-[3px] transition-colors ${topBarClass}`} />
 
                       <div>
-                        {/* Linha Superior: Nome Cliente, Badge Status e Check de Entrega */}
-                        <div className="flex items-start justify-between gap-3 mb-4">
-                          <div className="flex items-center gap-2 text-white min-w-0">
-                            <User className="w-4 h-4 text-gold-premium shrink-0" />
-                            <h3 className="font-medium text-lg leading-tight group-hover:text-gold-premium transition-colors truncate">
+                        {/* Linha Superior: Miniatura da Capa, Nome Cliente, Badge Status e Check de Entrega */}
+                        <div className="flex items-center justify-between gap-3 mb-4">
+                          <div className="flex items-center gap-3 text-white min-w-0">
+                            <SessionCoverThumb session={session} isDelivered={isDelivered} />
+                            <h3
+                              title={session.client_name}
+                              className="font-medium text-lg leading-tight group-hover:text-gold-premium transition-colors truncate"
+                            >
                               {session.client_name}
                             </h3>
                           </div>
                           
                           <div className="flex items-center gap-2 shrink-0">
-                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium shrink-0 ${
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${
                               isCompleted 
                                 ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/25' 
                                 : 'bg-amber-500/10 text-amber-400 border border-amber-500/25'
                             }`}>
                               {isCompleted ? (
-                                <CheckCircle className="w-3.5 h-3.5" />
+                                <CheckCircle className="w-3 h-3" />
                               ) : (
-                                <Clock className="w-3.5 h-3.5" />
+                                <Clock className="w-3 h-3" />
                               )}
                               {isCompleted ? 'Seleção concluída' : 'Aguardando seleção'}
                             </span>
