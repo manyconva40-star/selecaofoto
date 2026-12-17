@@ -128,6 +128,7 @@ export default function DashboardList({
   const [linkModalSession, setLinkModalSession] = useState<any | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [driveAuthError, setDriveAuthError] = useState<string | null>(
     initialDriveAuthError || null
   );
@@ -144,13 +145,6 @@ export default function DashboardList({
 
   const MIGRATION_SQL = `ALTER TABLE sessions\nADD COLUMN IF NOT EXISTS edited_delivered BOOLEAN NOT NULL DEFAULT FALSE,\nADD COLUMN IF NOT EXISTS edited_delivered_at TIMESTAMPTZ;`;
 
-  useEffect(() => {
-    // Sincronização automática se o painel carregar sem sessões
-    if (initialSessions.length === 0 && !initialDriveAuthError) {
-      handleSyncDrive();
-    }
-  }, []);
-
   const handleReconnectDrive = async () => {
     setIsReconnecting(true);
     try {
@@ -166,11 +160,39 @@ export default function DashboardList({
   };
 
   const handleSyncDrive = async () => {
+    if (isSyncing) return;
+
     setIsSyncing(true);
+    setSyncError(null);
     setSyncStatus('Buscando e restaurando seus ensaios do Google Drive automaticamente...');
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 55000);
+    let isAuthFailure = false;
+
     try {
-      const response = await fetch('/api/sessions/sync');
-      const data = await response.json();
+      const response = await fetch('/api/sessions/sync', {
+        signal: controller.signal,
+        cache: 'no-store',
+      });
+
+      const rawText = await response.text();
+      interface SyncResponseData {
+        code?: string;
+        error?: string;
+        createdSessionsCount?: number;
+        addedPhotosCount?: number;
+        removedDuplicatesCount?: number;
+      }
+      const parseSyncJson = (text: string): SyncResponseData | null => {
+        if (!text) return null;
+        try {
+          return JSON.parse(text) as SyncResponseData;
+        } catch {
+          return null;
+        }
+      };
+      const data = parseSyncJson(rawText);
 
       if (!response.ok) {
         if (
@@ -178,22 +200,61 @@ export default function DashboardList({
           data?.code === 'AUTH_EXPIRED' ||
           data?.code === 'AUTH_REQUIRED'
         ) {
-          setDriveAuthError(data.error);
+          isAuthFailure = true;
+          setDriveAuthError(data.error ?? null);
         }
-        throw new Error(data.error || 'Erro ao sincronizar com Google Drive');
+        const fallbackError =
+          response.status === 504
+            ? 'A sincronização excedeu o tempo limite do servidor. Tente novamente.'
+            : 'Erro ao sincronizar com o Google Drive.';
+        throw new Error(data?.error || fallbackError);
       }
 
-      setSyncStatus('Ensaios restaurados com sucesso! Atualizando tela...');
-      setTimeout(() => {
-        window.location.reload();
-      }, 1000);
-    } catch (error: any) {
+      const created = Number(data?.createdSessionsCount || 0);
+      const photosAdded = Number(data?.addedPhotosCount || 0);
+      const removedDupes = Number(data?.removedDuplicatesCount || 0);
+
+      if (created === 0 && photosAdded === 0 && removedDupes === 0) {
+        setSyncStatus('Tudo atualizado! Nenhuma sessão ou foto nova encontrada no Google Drive.');
+        setTimeout(() => {
+          setSyncStatus(null);
+        }, 4000);
+      } else {
+        const parts: string[] = [];
+        if (created > 0) parts.push(`${created} ${created === 1 ? 'sessão restaurada' : 'sessões restauradas'}`);
+        if (photosAdded > 0) parts.push(`${photosAdded} ${photosAdded === 1 ? 'foto adicionada' : 'fotos adicionadas'}`);
+        if (removedDupes > 0) parts.push(`${removedDupes} ${removedDupes === 1 ? 'duplicada removida' : 'duplicadas removidas'}`);
+
+        setSyncStatus(`Sincronização concluída (${parts.join(', ')})! Atualizando tela...`);
+        setTimeout(() => {
+          window.location.reload();
+        }, 1000);
+      }
+    } catch (error: unknown) {
       console.error('Erro ao sincronizar:', error);
       setSyncStatus(null);
+      if (!isAuthFailure) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          setSyncError('A sincronização demorou mais do que o esperado e foi cancelada. Tente novamente.');
+        } else {
+          const message =
+            error instanceof Error ? error.message : 'Erro ao sincronizar com o Google Drive.';
+          setSyncError(message);
+        }
+      }
     } finally {
+      clearTimeout(timeoutId);
       setIsSyncing(false);
     }
   };
+
+  useEffect(() => {
+    // Sincronização automática se o painel carregar sem sessões
+    if (initialSessions.length === 0 && !initialDriveAuthError && !dbError) {
+      void handleSyncDrive();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleCopyLinkClick = (session: any) => {
     const isCompleted = session.status === 'closed';
@@ -494,8 +555,32 @@ export default function DashboardList({
         {/* Status da Sincronização */}
         {syncStatus && (
           <div className="mb-6 p-4 rounded-xl bg-zinc-900 border border-gold-premium/30 text-gold-premium flex items-center gap-3">
-            <Loader2 className="w-5 h-5 animate-spin" />
+            {isSyncing ? (
+              <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+            ) : (
+              <CheckCircle className="w-5 h-5 text-emerald-400 shrink-0" />
+            )}
             <span className="text-sm font-medium">{syncStatus}</span>
+          </div>
+        )}
+
+        {/* Erro na Sincronização */}
+        {syncError && !driveAuthError && (
+          <div className="mb-6 p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-200 flex items-start justify-between gap-4">
+            <div className="flex items-start gap-3 text-sm">
+              <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+              <div>
+                <strong className="font-semibold block mb-1">Falha na sincronização com o Google Drive</strong>
+                <p className="font-light leading-relaxed opacity-90">{syncError}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSyncError(null)}
+              className="text-xs opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+            >
+              Fechar
+            </button>
           </div>
         )}
 

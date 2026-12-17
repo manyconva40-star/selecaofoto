@@ -166,13 +166,29 @@ export async function DELETE(
       );
     }
 
-    // 3. Deletar pasta correspondente no Google Drive (se folder_id existir)
+    // 3. Deletar pasta correspondente no Google Drive somente se nenhuma outra sessão compartilhar o mesmo folder_id
     if (dbSession.drive_folder_id) {
-      try {
-        const drive = getDriveClient(session.accessToken as string);
-        await deleteFolderFromDrive(drive, dbSession.drive_folder_id);
-      } catch (driveErr) {
-        console.error('Falha ao deletar pasta no Google Drive (prosseguindo com a deleção no banco):', driveErr);
+      const { data: siblingSessions, error: siblingError } = await supabaseAdmin
+        .from('sessions')
+        .select('id')
+        .eq('drive_folder_id', dbSession.drive_folder_id)
+        .neq('id', id)
+        .limit(1);
+
+      const isSharedFolder =
+        Boolean(siblingError) || (siblingSessions && siblingSessions.length > 0);
+
+      if (!isSharedFolder) {
+        try {
+          const drive = getDriveClient(session.accessToken as string);
+          await deleteFolderFromDrive(drive, dbSession.drive_folder_id);
+        } catch (driveErr) {
+          console.error('Falha ao deletar pasta no Google Drive (prosseguindo com a deleção no banco):', driveErr);
+        }
+      } else {
+        console.info(
+          `Pasta ${dbSession.drive_folder_id} ainda vinculada a outra sessão; mantendo pasta no Google Drive.`
+        );
       }
     }
 
@@ -188,6 +204,16 @@ export async function DELETE(
         { error: 'Erro ao deletar sessão do banco de dados.' },
         { status: 500 }
       );
+    }
+
+    // Limpar cache local se existir
+    const local = readLocalDb();
+    const nextSessions = local.sessions.filter((s) => s.id !== id);
+    if (nextSessions.length !== local.sessions.length) {
+      local.sessions = nextSessions;
+      local.photos = local.photos.filter((p) => p.session_id !== id);
+      local.selections = local.selections.filter((sel) => sel.session_id !== id);
+      writeLocalDb(local);
     }
 
     return NextResponse.json({ success: true });
