@@ -168,7 +168,7 @@ async function listAllDriveImagesInFolder(
 }
 
 function normalizeText(value: string): string {
-  return value.trim().toLowerCase();
+  return value.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 function hasHighFilenameOverlap(
@@ -193,38 +193,50 @@ async function fetchAllPhotosForSessions(
   Array<{ id: string; session_id: string; drive_file_id: string; filename: string }>
 > {
   if (sessionIds.length === 0) return [];
-  const allPhotos: Array<{
-    id: string;
-    session_id: string;
-    drive_file_id: string;
-    filename: string;
-  }> = [];
-  const sessionChunkSize = 50;
+  const sessionChunkSize = 10;
   const pageSize = 1000;
+  const chunks: string[][] = [];
 
   for (let i = 0; i < sessionIds.length; i += sessionChunkSize) {
-    const chunk = sessionIds.slice(i, i + sessionChunkSize);
-    let from = 0;
+    chunks.push(sessionIds.slice(i, i + sessionChunkSize));
+  }
+
+  const chunkResults = await runWithConcurrency(chunks, 4, async (chunk) => {
+    const chunkPhotos: Array<{
+      id: string;
+      session_id: string;
+      drive_file_id: string;
+      filename: string;
+    }> = [];
+    let lastId: string | null = null;
 
     while (true) {
-      const { data, error } = await supabaseAdmin
+      let query = supabaseAdmin
         .from('photos')
         .select('id, session_id, drive_file_id, filename')
         .in('session_id', chunk)
-        .range(from, from + pageSize - 1);
+        .order('id', { ascending: true })
+        .limit(pageSize);
+
+      if (lastId) {
+        query = query.gt('id', lastId);
+      }
+
+      const { data, error } = await query;
 
       if (error) {
         throw error;
       }
 
       if (!data || data.length === 0) break;
-      allPhotos.push(...data);
-      if (data.length < pageSize) break;
-      from += pageSize;
+      chunkPhotos.push(...data);
+      lastId = data[data.length - 1].id;
     }
-  }
 
-  return allPhotos;
+    return chunkPhotos;
+  });
+
+  return chunkResults.flat();
 }
 
 function rankSessionsForCanonical(
