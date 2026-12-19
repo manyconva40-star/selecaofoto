@@ -50,10 +50,17 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(session.status === 'closed');
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [showPausedModal, setShowPausedModal] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [showCopyrightWarning, setShowCopyrightWarning] = useState(false);
   const [isGalleryBlurred, setIsGalleryBlurred] = useState(false);
   const [visibleCount, setVisibleCount] = useState(40);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveAbortRef = useRef<AbortController | null>(null);
+  const lastSavedSnapshotRef = useRef<string | null>(null);
+  const isFinalizingRef = useRef(false);
+  const latestSelectedIdsRef = useRef<Set<string>>(new Set());
   const [isSheetExpanded, setIsSheetExpanded] = useState(false);
   // Track whether lightbox was opened from thumbnail strip (to restore expanded state on close)
   const [lbOpenedFromSheet, setLbOpenedFromSheet] = useState(false);
@@ -291,30 +298,51 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
         setPreviouslySelectedIds(new Set(serverSelectedIds));
       }
 
-      // Restaurar do localStorage se a sessão não estiver fechada
+      // Restaurar progresso priorizando o servidor (permite continuar em qualquer dispositivo)
       const isClosed = session.status === 'closed';
       const storageKey = `fotoselecao_draft_${session.id}${isAdditionalMode ? '_additional' : ''}`;
+      const serverSnapshot = JSON.stringify([...serverSelectedIds].sort());
 
       if (isClosed) {
-        setSelectedIds(new Set(isAdditionalMode ? [] : serverSelectedIds));
+        const nextSet = new Set(isAdditionalMode ? [] : serverSelectedIds);
+        setSelectedIds(nextSet);
+        latestSelectedIdsRef.current = nextSet;
+        lastSavedSnapshotRef.current = serverSnapshot;
         try {
           localStorage.removeItem(storageKey);
         } catch (_) {}
       } else {
+        let initialIds: string[] = isAdditionalMode ? [] : serverSelectedIds;
+        let hasUnsyncedLocalDraft = false;
+
         try {
           const localDraft = localStorage.getItem(storageKey);
           if (localDraft) {
             const parsed = JSON.parse(localDraft);
             if (Array.isArray(parsed)) {
-              setSelectedIds(new Set(parsed));
-            } else {
-              setSelectedIds(new Set(isAdditionalMode ? [] : serverSelectedIds));
+              // Compatibilidade com formato antigo salvo antes do salvamento no servidor
+              if (isAdditionalMode || serverSelectedIds.length === 0) {
+                initialIds = parsed;
+                hasUnsyncedLocalDraft = !isAdditionalMode && parsed.length > 0;
+              }
+            } else if (parsed && Array.isArray(parsed.ids)) {
+              if (isAdditionalMode || parsed.pendingSync === true) {
+                initialIds = parsed.ids;
+                hasUnsyncedLocalDraft = !isAdditionalMode && parsed.pendingSync === true;
+              }
             }
-          } else {
-            setSelectedIds(new Set(isAdditionalMode ? [] : serverSelectedIds));
           }
         } catch (_) {
-          setSelectedIds(new Set(isAdditionalMode ? [] : serverSelectedIds));
+          initialIds = isAdditionalMode ? [] : serverSelectedIds;
+        }
+
+        const nextSet = new Set(initialIds);
+        setSelectedIds(nextSet);
+        latestSelectedIdsRef.current = nextSet;
+        // Se houver rascunho pendente offline, deixa snapshot diferente para forçar sincronização imediata
+        lastSavedSnapshotRef.current = hasUnsyncedLocalDraft ? null : serverSnapshot;
+        if (!isAdditionalMode && !hasUnsyncedLocalDraft && initialIds.length > 0) {
+          setSaveStatus('saved');
         }
       }
 
@@ -358,17 +386,157 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
     return () => observer.disconnect();
   }, [visibleCount, photos.length]);
 
-  // Salvar rascunho de seleção no localStorage a cada alteração
+  const writeLocalDraft = useCallback(
+    (ids: string[], pendingSync: boolean) => {
+      try {
+        const storageKey = `fotoselecao_draft_${session.id}${isAdditionalMode ? '_additional' : ''}`;
+        localStorage.setItem(storageKey, JSON.stringify({ ids, pendingSync }));
+      } catch (e) {
+        console.error('Erro ao salvar rascunho no localStorage:', e);
+      }
+    },
+    [session.id, isAdditionalMode]
+  );
+
+  const persistSelectionsToServer = useCallback(
+    async (idsSet: Set<string>, options?: { keepalive?: boolean }) => {
+      if (isAdditionalMode || session.status === 'closed' || isFinalizingRef.current) {
+        return true;
+      }
+
+      const idsArray = Array.from(idsSet);
+      const snapshot = JSON.stringify([...idsArray].sort());
+
+      if (snapshot === lastSavedSnapshotRef.current) {
+        return true;
+      }
+
+      if (saveAbortRef.current && !options?.keepalive) {
+        saveAbortRef.current.abort();
+      }
+
+      const controller = options?.keepalive ? null : new AbortController();
+      if (controller) {
+        saveAbortRef.current = controller;
+      }
+
+      setSaveStatus('saving');
+
+      try {
+        const response = await fetch(`/api/sessions/${session.id}/selections`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            selectedPhotoIds: idsArray,
+            password,
+            reviewToken: session.reviewToken,
+          }),
+          signal: controller?.signal,
+          keepalive: options?.keepalive,
+        });
+
+        if (!response.ok) {
+          throw new Error('Falha ao salvar progresso no servidor.');
+        }
+
+        lastSavedSnapshotRef.current = snapshot;
+        writeLocalDraft(idsArray, false);
+        setSaveStatus('saved');
+        return true;
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          return false;
+        }
+        console.error('Erro ao salvar progresso no servidor:', err);
+        writeLocalDraft(idsArray, true);
+        setSaveStatus('error');
+        return false;
+      } finally {
+        if (saveAbortRef.current === controller) {
+          saveAbortRef.current = null;
+        }
+      }
+    },
+    [isAdditionalMode, password, session.id, session.reviewToken, session.status, writeLocalDraft]
+  );
+
+  // Salvar rascunho localmente e sincronizar automaticamente no servidor (debounced)
   useEffect(() => {
-    if (!isInitialLoadComplete || session.status === 'closed') return;
-    
-    try {
-      const storageKey = `fotoselecao_draft_${session.id}${isAdditionalMode ? '_additional' : ''}`;
-      localStorage.setItem(storageKey, JSON.stringify(Array.from(selectedIds)));
-    } catch (e) {
-      console.error('Erro ao salvar rascunho no localStorage:', e);
+    latestSelectedIdsRef.current = selectedIds;
+    if (!isInitialLoadComplete || session.status === 'closed' || isFinalizingRef.current) return;
+
+    const idsArray = Array.from(selectedIds);
+    const snapshot = JSON.stringify([...idsArray].sort());
+
+    if (isAdditionalMode) {
+      writeLocalDraft(idsArray, false);
+      return;
     }
-  }, [selectedIds, session.id, isAdditionalMode, isInitialLoadComplete, session.status]);
+
+    if (snapshot === lastSavedSnapshotRef.current) {
+      return;
+    }
+
+    // Marca localmente como pendente até o servidor confirmar
+    writeLocalDraft(idsArray, true);
+    setSaveStatus('saving');
+
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current);
+    }
+
+    saveTimeoutRef.current = setTimeout(() => {
+      void persistSelectionsToServer(selectedIds);
+    }, 650);
+
+    return () => {
+      if (saveTimeoutRef.current) {
+        clearTimeout(saveTimeoutRef.current);
+      }
+    };
+  }, [selectedIds, session.status, isAdditionalMode, isInitialLoadComplete, writeLocalDraft, persistSelectionsToServer]);
+
+  // Garantir envio do progresso ao fechar aba ou minimizar no celular
+  useEffect(() => {
+    if (!isInitialLoadComplete || isAdditionalMode || session.status === 'closed') return;
+
+    const flushDraft = () => {
+      if (isFinalizingRef.current) return;
+      if (saveTimeoutRef.current) {
+        clearTimeout(saveTimeoutRef.current);
+        saveTimeoutRef.current = null;
+      }
+      void persistSelectionsToServer(latestSelectedIdsRef.current, { keepalive: true });
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushDraft();
+      }
+    };
+
+    window.addEventListener('pagehide', flushDraft);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.removeEventListener('pagehide', flushDraft);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [isInitialLoadComplete, isAdditionalMode, session.status, persistSelectionsToServer]);
+
+  // Lidar com clique em "Continuar depois" (força salvamento imediato)
+  const handleSaveAndPause = async () => {
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
+    }
+    if (!isAdditionalMode) {
+      await persistSelectionsToServer(selectedIds);
+    } else {
+      writeLocalDraft(Array.from(selectedIds), false);
+    }
+    setShowPausedModal(true);
+  };
 
   // Lidar com envio de senha
   const handlePasswordSubmit = async (e: React.FormEvent) => {
@@ -420,6 +588,16 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
     setIsSubmitting(true);
     setError(null);
     setShowConfirmModal(false);
+    isFinalizingRef.current = true;
+
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
+    }
+    if (saveAbortRef.current) {
+      saveAbortRef.current.abort();
+      saveAbortRef.current = null;
+    }
 
     try {
       const response = await fetch(`/api/sessions/${session.id}/finalize`, {
@@ -432,6 +610,7 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
       });
 
       if (!response.ok) {
+        isFinalizingRef.current = false;
         const data = await parseJsonSafe(response);
         throw new Error(data?.error || 'Erro ao finalizar seleção.');
       }
@@ -452,6 +631,7 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
 
       setIsSuccess(true);
     } catch (err: any) {
+      isFinalizingRef.current = false;
       console.error(err);
       setError(err.message || 'Falha ao salvar sua seleção.');
     } finally {
@@ -936,22 +1116,57 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
                   Você atingiu a quantidade de fotos contratadas. A partir de agora, haverá um acréscimo de R$ 30 por foto adicional.
                 </p>
               )}
+              {!isAdditionalMode && saveStatus !== 'idle' && (
+                <p className="text-[11px] mt-1 flex items-center justify-center sm:justify-start gap-1.5 text-text-muted">
+                  {saveStatus === 'saving' && (
+                    <>
+                      <Loader2 className="w-3 h-3 animate-spin text-gold-premium shrink-0" />
+                      <span>Salvando progresso...</span>
+                    </>
+                  )}
+                  {saveStatus === 'saved' && (
+                    <>
+                      <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                      <span>Progresso salvo • volte ao mesmo link para continuar</span>
+                    </>
+                  )}
+                  {saveStatus === 'error' && (
+                    <>
+                      <AlertCircle className="w-3 h-3 text-amber-400 shrink-0" />
+                      <span>Salvo neste aparelho (sem conexão com o servidor)</span>
+                    </>
+                  )}
+                </p>
+              )}
             </div>
 
-            <button
-              onClick={() => setShowConfirmModal(true)}
-              disabled={selectedIds.size === 0 || isSubmitting}
-              className="w-full sm:w-auto bg-gold-premium hover:bg-gold-premium-hover disabled:bg-zinc-800 disabled:text-text-muted text-zinc-950 font-semibold px-8 py-3 rounded-lg transition-all duration-300 cursor-pointer disabled:cursor-not-allowed shadow-md shadow-gold-premium/10 hover:shadow-gold-premium/20 active:scale-95"
-            >
-              {isSubmitting ? (
-                <span className="flex items-center gap-1.5">
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Enviando...</span>
-                </span>
-              ) : (
-                <span>Finalizar Seleção</span>
+            <div className="flex items-center gap-2.5 w-full sm:w-auto">
+              {selectedIds.size > 0 && !isSubmitting && (
+                <button
+                  type="button"
+                  onClick={() => void handleSaveAndPause()}
+                  disabled={saveStatus === 'saving'}
+                  className="flex-1 sm:flex-none border border-dark-border bg-zinc-900/70 hover:bg-zinc-800 text-zinc-200 font-medium px-4 py-3 rounded-lg text-sm transition-all duration-300 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                >
+                  Continuar depois
+                </button>
               )}
-            </button>
+
+              <button
+                onClick={() => setShowConfirmModal(true)}
+                disabled={selectedIds.size === 0 || isSubmitting}
+                className="flex-1 sm:flex-none bg-gold-premium hover:bg-gold-premium-hover disabled:bg-zinc-800 disabled:text-text-muted text-zinc-950 font-semibold px-6 sm:px-8 py-3 rounded-lg text-sm transition-all duration-300 cursor-pointer disabled:cursor-not-allowed shadow-md shadow-gold-premium/10 hover:shadow-gold-premium/20 active:scale-95 whitespace-nowrap"
+              >
+                {isSubmitting ? (
+                  <span className="flex items-center justify-center gap-1.5">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Enviando...</span>
+                  </span>
+                ) : (
+                  <span>Finalizar Seleção</span>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1058,7 +1273,7 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
             <div className="text-center space-y-2">
               <h3 className="font-serif text-xl font-semibold text-white">Finalizar Seleção?</h3>
               <p className="text-text-muted text-sm font-light leading-relaxed">
-                Você selecionou <strong>{selectedIds.size}</strong> foto{selectedIds.size !== 1 ? 's' : ''}{isAdditionalMode ? ' adicionais' : ''}. Após a confirmação, sua escolha será enviada e **não poderá ser modificada**.
+                Você selecionou <strong>{selectedIds.size}</strong> foto{selectedIds.size !== 1 ? 's' : ''}{isAdditionalMode ? ' adicionais' : ''}. Após a confirmação, sua escolha será enviada e <strong>não poderá ser modificada</strong>.
               </p>
             </div>
 
@@ -1076,6 +1291,42 @@ export default function ClientGallery({ session }: ClientGalleryProps) {
                 Confirmar e Enviar
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Progresso Salvo (Continuar Depois) */}
+      {showPausedModal && (
+        <div className="fixed inset-0 bg-black/75 z-40 flex items-center justify-center p-4">
+          <div className="bg-dark-card border border-dark-border p-6 sm:p-8 rounded-2xl max-w-sm w-full space-y-5 shadow-2xl text-center">
+            <div className="w-12 h-12 bg-emerald-500/15 text-emerald-400 rounded-full flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-6 h-6" />
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="font-serif text-xl font-semibold text-white">
+                {saveStatus === 'error' ? 'Salvo neste aparelho' : 'Progresso salvo!'}
+              </h3>
+              <p className="text-text-muted text-sm font-light leading-relaxed">
+                {saveStatus === 'error' ? (
+                  <>
+                    Suas <strong>{selectedIds.size}</strong> foto{selectedIds.size !== 1 ? 's' : ''} foram salvas neste aparelho. Quando voltar a ter conexão, abra este link novamente para sincronizar e continuar.
+                  </>
+                ) : (
+                  <>
+                    Suas <strong>{selectedIds.size}</strong> foto{selectedIds.size !== 1 ? 's' : ''} já estão salvas. Você pode fechar esta página e entrar novamente no <strong>mesmo link</strong> quando quiser para continuar escolhendo.
+                  </>
+                )}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowPausedModal(false)}
+              className="w-full bg-gold-premium hover:bg-gold-premium-hover text-zinc-950 font-semibold py-3 rounded-lg text-sm transition-all cursor-pointer"
+            >
+              Entendi, continuar vendo
+            </button>
           </div>
         </div>
       )}

@@ -7,12 +7,13 @@ import {
   Camera, ArrowLeft, Download, ExternalLink, 
   Trash2, User, Calendar, CheckSquare, 
   Image as ImageIcon, Check, Link as LinkIcon, Plus, Loader2,
-  CalendarClock
+  CalendarClock, Pencil
 } from 'lucide-react';
 import {
   getDeliveryDeadlineInfo,
   formatDeadlineCountdown,
 } from '@/utils/deliveryDeadline';
+import EditSessionModal from './EditSessionModal';
 
 interface SessionDetailsProps {
   sessionData: any;
@@ -21,11 +22,13 @@ interface SessionDetailsProps {
 
 export default function SessionDetails({ sessionData, photosData }: SessionDetailsProps) {
   const router = useRouter();
+  const [currentSession, setCurrentSession] = useState<any>(sessionData);
   const [photos] = useState<any[]>(photosData);
   const [copySuccess, setCopySuccess] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [additionalMode, setAdditionalMode] = useState(false);
   const [showLinkModal, setShowLinkModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
   const [isDelivered, setIsDelivered] = useState(Boolean(sessionData.edited_delivered));
   const [deliveredAt, setDeliveredAt] = useState<string | null>(
     sessionData.edited_delivered_at ?? null
@@ -42,15 +45,15 @@ export default function SessionDetails({ sessionData, photosData }: SessionDetai
   const [isSavingDeadline, setIsSavingDeadline] = useState(false);
 
   const deadlineInfo = getDeliveryDeadlineInfo(
-    sessionData.session_date,
-    sessionData.created_at,
+    currentSession.session_date,
+    currentSession.created_at,
     deadlineDays,
     isDelivered
   );
 
   const selectedPhotos = photos.filter((p) => p.is_selected);
   const totalPhotos = photos.length;
-  const isCompleted = sessionData.status === 'closed';
+  const isCompleted = currentSession.status === 'closed';
 
   const handleCopyLinkClick = () => {
     if (isCompleted) {
@@ -254,30 +257,30 @@ export default function SessionDetails({ sessionData, photosData }: SessionDetai
                   </span>
                 </button>
                 
-                {sessionData.password && (
+                {currentSession.password && (
                   <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs bg-zinc-800 text-zinc-400 border border-dark-border font-light">
-                    Protegida por senha: {sessionData.password}
+                    Protegida por senha: {currentSession.password}
                   </span>
                 )}
               </div>
 
               <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-white tracking-tight">
-                {sessionData.name}
+                {currentSession.name}
               </h1>
 
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-text-muted text-sm sm:text-base font-light">
                 <div className="flex items-center gap-1.5">
                   <User className="w-4 h-4 text-gold-premium" />
-                  <span>Cliente: <strong className="text-white font-normal">{sessionData.client_name}</strong></span>
+                  <span>Cliente: <strong className="text-white font-normal">{currentSession.client_name}</strong></span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <Calendar className="w-4 h-4 text-gold-premium" />
-                  <span>Data: {sessionData.session_date ? new Date(sessionData.session_date).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : '—'}</span>
+                  <span>Data: {currentSession.session_date ? new Date(currentSession.session_date).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : '—'}</span>
                 </div>
-                {sessionData.selected_at && (
+                {currentSession.selected_at && (
                   <div className="flex items-center gap-1.5">
                     <CheckSquare className="w-4 h-4 text-gold-premium" />
-                    <span>Selecionadas em: <strong className="text-white font-normal">{new Date(sessionData.selected_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</strong></span>
+                    <span>Selecionadas em: <strong className="text-white font-normal">{new Date(currentSession.selected_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</strong></span>
                   </div>
                 )}
 
@@ -403,6 +406,15 @@ export default function SessionDetails({ sessionData, photosData }: SessionDetai
                   </button>
                 </div>
 
+                <button
+                  type="button"
+                  onClick={() => setShowEditModal(true)}
+                  className="flex items-center justify-center gap-2 border border-dark-border bg-zinc-900/50 hover:bg-zinc-800 hover:border-gold-premium/40 text-white px-5 py-3 rounded-lg font-medium text-sm transition-all cursor-pointer"
+                >
+                  <Pencil className="w-4 h-4 text-gold-premium" />
+                  <span>Editar Sessão</span>
+                </button>
+
                 <a
                   href={`/galeria/${sessionData.id}`}
                   target="_blank"
@@ -456,7 +468,7 @@ export default function SessionDetails({ sessionData, photosData }: SessionDetai
                   selectedPhotos.length > 0 ? 'text-gold-premium' : 'text-white'
                 }`}>
                   <CheckSquare className="w-6 h-6" />
-                  {selectedPhotos.length} / {sessionData.max_selections}
+                  {selectedPhotos.length} / {currentSession.max_selections}
                 </span>
               </div>
             </div>
@@ -595,6 +607,28 @@ export default function SessionDetails({ sessionData, photosData }: SessionDetai
             </button>
           </div>
         </div>
+      )}
+
+      {/* Modal de Edição de Sessão */}
+      {showEditModal && (
+        <EditSessionModal
+          session={currentSession}
+          onClose={() => setShowEditModal(false)}
+          onSaved={(updatedSession) => {
+            setCurrentSession((prev: Record<string, unknown>) => ({
+              ...prev,
+              ...updatedSession,
+            }));
+            if (
+              typeof updatedSession.delivery_deadline_days === 'number' &&
+              updatedSession.delivery_deadline_days >= 1
+            ) {
+              setDeadlineDays(updatedSession.delivery_deadline_days);
+              setDeadlineInput(String(updatedSession.delivery_deadline_days));
+            }
+            router.refresh();
+          }}
+        />
       )}
     </div>
   );

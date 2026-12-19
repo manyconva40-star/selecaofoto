@@ -47,6 +47,58 @@ export async function PATCH(
       updateFields.delivery_deadline_days = parsedDays;
     }
 
+    if (body?.client_name !== undefined) {
+      const trimmedName = typeof body.client_name === 'string' ? body.client_name.trim() : '';
+      if (!trimmedName) {
+        return NextResponse.json(
+          { error: 'O nome da cliente não pode ficar em branco.' },
+          { status: 400 }
+        );
+      }
+      updateFields.client_name = trimmedName;
+    }
+
+    if (body?.session_date !== undefined) {
+      if (body.session_date === null || body.session_date === '') {
+        updateFields.session_date = null;
+      } else if (
+        typeof body.session_date === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(body.session_date.trim())
+      ) {
+        updateFields.session_date = body.session_date.trim();
+      } else {
+        return NextResponse.json(
+          { error: 'Data da sessão inválida. Use o formato AAAA-MM-DD.' },
+          { status: 400 }
+        );
+      }
+    }
+
+    if (body?.max_selections !== undefined) {
+      const parsedMax = parseInt(String(body.max_selections), 10);
+      if (!Number.isFinite(parsedMax) || parsedMax < 0) {
+        return NextResponse.json(
+          { error: 'A quantidade de fotos do pacote deve ser 0 ou maior.' },
+          { status: 400 }
+        );
+      }
+      updateFields.max_selections = parsedMax;
+    }
+
+    if (body?.password !== undefined) {
+      if (body.password === null) {
+        updateFields.password = null;
+      } else if (typeof body.password === 'string') {
+        const trimmedPassword = body.password.trim();
+        updateFields.password = trimmedPassword === '' ? null : trimmedPassword;
+      } else {
+        return NextResponse.json(
+          { error: 'Senha inválida.' },
+          { status: 400 }
+        );
+      }
+    }
+
     if (Object.keys(updateFields).length === 0) {
       return NextResponse.json(
         { error: 'Nenhum campo válido enviado para atualização.' },

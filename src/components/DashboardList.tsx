@@ -8,12 +8,13 @@ import {
   CheckCircle, Clock, LogOut, Calendar, User, 
   Image as ImageIcon, CheckSquare, Loader2,
   RefreshCw, AlertTriangle, Check, Search, Copy,
-  CalendarClock, ArrowUpDown
+  CalendarClock, ArrowUpDown, Pencil
 } from 'lucide-react';
 import {
   getDeliveryDeadlineInfo,
   formatDeadlineCountdown,
 } from '@/utils/deliveryDeadline';
+import EditSessionModal, { type EditableSession } from './EditSessionModal';
 
 interface DashboardListProps {
   initialSessions: any[];
@@ -126,6 +127,7 @@ export default function DashboardList({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [copySuccess, setCopySuccess] = useState<string | null>(null);
   const [linkModalSession, setLinkModalSession] = useState<any | null>(null);
+  const [editingSession, setEditingSession] = useState<EditableSession | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -949,39 +951,49 @@ export default function DashboardList({
                       </div>
 
                       {/* Ações */}
-                      <div className="grid grid-cols-3 gap-2.5 pt-4 border-t border-dark-border/40">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-4 border-t border-dark-border/40">
                           <Link
                             href={`/dashboard/sessao/${session.id}`}
-                            className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-dark-border bg-zinc-900/50 hover:bg-zinc-800 text-white text-xs font-medium transition-all cursor-pointer"
+                            className="flex items-center justify-center gap-1.5 px-2 py-2.5 rounded-lg border border-dark-border bg-zinc-900/50 hover:bg-zinc-800 text-white text-xs font-medium transition-all cursor-pointer"
                             title="Visualizar Detalhes"
                           >
-                            <Eye className="w-4 h-4 text-gold-premium" />
+                            <Eye className="w-4 h-4 text-gold-premium shrink-0" />
                             <span>Ver</span>
                           </Link>
 
                           <button
+                            type="button"
+                            onClick={() => setEditingSession(session)}
+                            className="flex items-center justify-center gap-1.5 px-2 py-2.5 rounded-lg border border-dark-border bg-zinc-900/50 hover:bg-zinc-800 hover:border-gold-premium/40 text-white text-xs font-medium transition-all cursor-pointer"
+                            title="Editar informações e data de entrega"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-gold-premium shrink-0" />
+                            <span>Editar</span>
+                          </button>
+
+                          <button
                             onClick={() => handleCopyLinkClick(session)}
-                            className={`flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border text-xs font-medium transition-all cursor-pointer ${
+                            className={`flex items-center justify-center gap-1.5 px-2 py-2.5 rounded-lg border text-xs font-medium transition-all cursor-pointer ${
                               copySuccess === session.id
                                 ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
                                 : 'border-dark-border bg-zinc-900/50 hover:bg-zinc-800 text-white'
                             }`}
                             title="Copiar Link para Cliente"
                           >
-                            <LinkIcon className="w-4 h-4 text-gold-premium" />
+                            <LinkIcon className="w-4 h-4 text-gold-premium shrink-0" />
                             <span>{copySuccess === session.id ? 'Copiado!' : 'Link'}</span>
                           </button>
 
                           <button
                             onClick={() => handleDeleteSession(session.id)}
                             disabled={deletingId === session.id}
-                            className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-dark-border bg-zinc-900/50 hover:bg-red-500/10 hover:border-red-500/30 hover:text-red-400 text-text-muted text-xs font-medium transition-all cursor-pointer disabled:opacity-50"
+                            className="flex items-center justify-center gap-1.5 px-2 py-2.5 rounded-lg border border-dark-border bg-zinc-900/50 hover:bg-red-500/10 hover:border-red-500/30 hover:text-red-400 text-text-muted text-xs font-medium transition-all cursor-pointer disabled:opacity-50"
                             title="Excluir Sessão"
                           >
                             {deletingId === session.id ? (
-                              <Loader2 className="w-4 h-4 animate-spin text-red-400" />
+                              <Loader2 className="w-4 h-4 animate-spin text-red-400 shrink-0" />
                             ) : (
-                              <Trash2 className="w-4 h-4" />
+                              <Trash2 className="w-4 h-4 shrink-0" />
                             )}
                             <span>Excluir</span>
                           </button>
@@ -1053,6 +1065,27 @@ export default function DashboardList({
             </button>
           </div>
         </div>
+      )}
+      {/* Modal de Edição de Sessão */}
+      {editingSession && (
+        <EditSessionModal
+          session={editingSession}
+          onClose={() => setEditingSession(null)}
+          onSaved={(updatedSession) => {
+            setSessions((prev) =>
+              prev.map((s) =>
+                s.id === updatedSession.id
+                  ? {
+                      ...s,
+                      ...updatedSession,
+                      photos: s.photos,
+                      selections: s.selections,
+                    }
+                  : s
+              )
+            );
+          }}
+        />
       )}
     </div>
   );

@@ -31,6 +31,29 @@ export function addDaysToDateString(dateStr: string, days: number): Date | null 
 }
 
 /**
+ * Formata um Date local como YYYY-MM-DD para uso em inputs do tipo date.
+ */
+export function formatDateToInputValue(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Calcula a diferença em dias corridos entre duas datas YYYY-MM-DD (ou ISO) sem deslocamento de fuso.
+ */
+export function diffDaysBetweenDateStrings(
+  startDateStr: string,
+  endDateStr: string
+): number | null {
+  const start = addDaysToDateString(startDateStr, 0);
+  const end = addDaysToDateString(endDateStr, 0);
+  if (!start || !end) return null;
+  return Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+}
+
+/**
  * Calcula data limite, dias restantes e nível de urgência para exibição no dashboard.
  */
 export function getDeliveryDeadlineInfo(
